@@ -2,14 +2,137 @@
    PicToPDF Application Script (Modular Architecture Entry Point)
    ========================================================================== */
 
-import { STATE, DOM, PAGE_PRESETS, MARGIN_SIZES } from './modules/state.js?v=85';
-import { initTheme, toggleTheme } from './modules/theme.js?v=85';
+import { STATE, DOM, PAGE_PRESETS, MARGIN_SIZES } from './modules/state.js?v=86';
+import { initTheme, toggleTheme } from './modules/theme.js?v=86';
+import { blobVault } from './modules/blobVault.js?v=86';
 
 // Make jsPDF & PDF.js worker available via standard ES global or UMD
 const { jsPDF } = window.jspdf;
 
 if (typeof pdfjsLib !== 'undefined') {
     pdfjsLib.GlobalWorkerOptions.workerSrc = 'lib/pdf.worker.min.js';
+}
+
+function isMobileDevice() {
+    return typeof navigator !== 'undefined' && (
+        /Android|iPhone|iPad|iPod/i.test(navigator.userAgent) ||
+        (navigator.maxTouchPoints > 1 && typeof window !== 'undefined' && window.innerWidth < 1024)
+    );
+}
+
+function closeAllCachedBitmaps(exceptFileObj = null) {
+    for (let i = 0; i < STATE.files.length; i++) {
+        const f = STATE.files[i];
+        if (f && f !== exceptFileObj && f._cachedBitmap) {
+            try { f._cachedBitmap.close(); } catch (_) { }
+            f._cachedBitmap = null;
+        }
+    }
+}
+
+function setCachedBitmap(fileObj, bitmap) {
+    if (!fileObj || !bitmap) return;
+    if (fileObj._cachedBitmap && fileObj._cachedBitmap !== bitmap) {
+        try { fileObj._cachedBitmap.close(); } catch (_) { }
+    }
+    if (isMobileDevice()) {
+        closeAllCachedBitmaps(fileObj);
+    } else {
+        let openCount = 0;
+        for (let i = 0; i < STATE.files.length; i++) {
+            const f = STATE.files[i];
+            if (f && f !== fileObj && f._cachedBitmap) {
+                openCount++;
+                if (openCount >= 4) {
+                    try { f._cachedBitmap.close(); } catch (_) { }
+                    f._cachedBitmap = null;
+                }
+            }
+        }
+    }
+    fileObj._cachedBitmap = bitmap;
+}
+
+async function getOriginalBlob(fileObj) {
+    if (!fileObj) return null;
+    if (fileObj._origBlobKey) {
+        const stored = await blobVault.get(fileObj._origBlobKey);
+        if (stored) return stored;
+    }
+    if (fileObj._originalFileRef) return fileObj._originalFileRef;
+    if (fileObj.originalFile) return fileObj.originalFile;
+    if (!fileObj.isEdited && fileObj.file) return fileObj.file;
+    const url = fileObj.originalPreviewUrl || fileObj.originalDataUrl;
+    if (url && typeof url === 'string') {
+        try {
+            const res = await fetch(url);
+            return await res.blob();
+        } catch (_) { }
+    }
+    return null;
+}
+
+async function getCurrentBlob(fileObj) {
+    if (!fileObj) return null;
+    if (fileObj._curBlobKey) {
+        const stored = await blobVault.get(fileObj._curBlobKey);
+        if (stored) return stored;
+    }
+    if (fileObj._currentFileRef) return fileObj._currentFileRef;
+    if (fileObj.file) return fileObj.file;
+    const orig = await getOriginalBlob(fileObj);
+    if (orig) return orig;
+    const url = fileObj.previewUrl || fileObj.dataUrl;
+    if (url && typeof url === 'string') {
+        try {
+            const res = await fetch(url);
+            return await res.blob();
+        } catch (_) { }
+    }
+    return null;
+}
+
+async function setEditedBlob(fileObj, blob) {
+    if (!fileObj || !blob) return;
+    const prevKey = fileObj._curBlobKey;
+    const nextKey = `cur-${fileObj.id}-${(fileObj.editCount || 0) + 1}`;
+    await blobVault.put(nextKey, blob);
+    fileObj._curBlobKey = nextKey;
+    fileObj._currentFileRef = null;
+    if (prevKey && prevKey !== fileObj._origBlobKey && prevKey !== nextKey) {
+        blobVault.delete(prevKey);
+    }
+}
+
+async function clearEditedBlob(fileObj) {
+    if (!fileObj) return;
+    const prevKey = fileObj._curBlobKey;
+    fileObj._curBlobKey = fileObj._origBlobKey || null;
+    fileObj._currentFileRef = fileObj._originalFileRef || null;
+    if (prevKey && prevKey !== fileObj._origBlobKey) {
+        await blobVault.delete(prevKey);
+    }
+}
+
+function loadImageElementFromBlob(blob) {
+    return new Promise((resolve, reject) => {
+        if (!blob) {
+            reject(new Error('Missing image blob'));
+            return;
+        }
+        const objUrl = URL.createObjectURL(blob);
+        const img = new Image();
+        img.decoding = 'async';
+        img.onload = () => {
+            URL.revokeObjectURL(objUrl);
+            resolve(img);
+        };
+        img.onerror = () => {
+            URL.revokeObjectURL(objUrl);
+            reject(new Error('Could not decode image'));
+        };
+        img.src = objUrl;
+    });
 }
 
 const PREFS_STORAGE_KEY = 'pictopdf_preferences_v1';
@@ -86,6 +209,7 @@ function loadPreferences() {
    Initialize & Theme Setup
    ========================================================================== */
 document.addEventListener('DOMContentLoaded', () => {
+    blobVault.cleanupStaleRecords().catch(() => { });
     initTheme();
     loadPreferences();
     initEventListeners();
@@ -778,33 +902,43 @@ async function processPdfFile(file) {
             }).promise;
 
             const pageBlob = await new Promise(resolve => canvas.toBlob(resolve, 'image/jpeg', 0.98));
-            const pageBytes = pageBlob.size;
-            const pageName = `${file.name.replace(/\.[^/.]+$/, "")}-p${pageNum}.jpg`;
-            const pageFile = new File([pageBlob], pageName, { type: 'image/jpeg' });
-            const pageUrl = URL.createObjectURL(pageBlob);
-
             canvas.width = 0;
             canvas.height = 0;
             page.cleanup();
 
+            if (!pageBlob) continue;
+
+            const pageBytes = pageBlob.size;
+            const pageName = `${file.name.replace(/\.[^/.]+$/, "")}-p${pageNum}.jpg`;
+            const pageFile = new File([pageBlob], pageName, { type: 'image/jpeg' });
+            const recordId = Date.now() + Math.random().toString(36).substr(2, 5);
+            const origKey = `orig-${recordId}`;
+
+            await blobVault.put(origKey, pageFile);
+            const thumbUrl = (await createMicroThumbnail(pageBlob, 160)) || URL.createObjectURL(pageBlob);
+
+            const origW = Math.round(viewport.width / scale);
+            const origH = Math.round(viewport.height / scale);
             const pageRecord = {
-                id: Date.now() + Math.random().toString(36).substr(2, 5),
-                file: pageFile,
-                originalFile: pageFile,
+                id: recordId,
+                _origBlobKey: origKey,
+                _curBlobKey: origKey,
+                _originalFileRef: null,
+                _currentFileRef: null,
                 isEdited: false,
-                dataUrl: pageUrl,
-                originalDataUrl: pageUrl,
-                previewUrl: pageUrl,
-                originalPreviewUrl: pageUrl,
-                thumbUrl: pageUrl,
+                editCount: 0,
+                thumbUrl: thumbUrl,
                 quality: 100,
-                width: Math.round(viewport.width / scale),
-                height: Math.round(viewport.height / scale),
+                originalWidth: origW,
+                originalHeight: origH,
+                width: origW,
+                height: origH,
                 name: pageName,
                 originalBytes: pageBytes,
                 currentBytes: pageBytes,
                 exactPdfSize: pageBytes + 1500,
                 sizeText: formatFileSize(pageBytes),
+                originalType: 'image/jpeg',
                 type: 'image/jpeg',
                 isPdfPage: true,
                 pdfPageNum: pageNum,
@@ -825,7 +959,7 @@ async function processPdfFile(file) {
 }
 
 // Fast <1ms binary JPEG header parser (reads width/height without decoding the full image)
-async function getFastImageDimensions(blob, previewUrl) {
+async function getFastImageDimensions(blob) {
     if (blob && (blob.type === 'image/jpeg' || blob.type === 'image/jpg')) {
         try {
             const slice = blob.slice(0, 65536);
@@ -856,40 +990,123 @@ async function getFastImageDimensions(blob, previewUrl) {
         } catch (_) { }
     }
 
-    return new Promise((resolve) => {
-        const img = new Image();
-        img.decoding = 'async';
-        img.onload = () => resolve({
+    if (typeof createImageBitmap === 'function') {
+        let bmp = null;
+        try {
+            bmp = await createImageBitmap(blob);
+            if (bmp && bmp.width > 0 && bmp.height > 0) {
+                return { width: bmp.width, height: bmp.height };
+            }
+        } catch (_) {
+        } finally {
+            if (bmp) {
+                try { bmp.close(); } catch (_) { }
+            }
+        }
+    }
+
+    try {
+        const img = await loadImageElementFromBlob(blob);
+        return {
             width: img.naturalWidth || img.width,
             height: img.naturalHeight || img.height
-        });
-        img.onerror = () => resolve(null);
-        img.src = previewUrl;
-    });
-}
-
-async function createMicroThumbnail(blob, maxSize = 160) {
-    try {
-        const bmp = await createImageBitmap(blob);
-        const scale = Math.min(1, maxSize / Math.max(bmp.width, bmp.height));
-        const w = Math.max(1, Math.round(bmp.width * scale));
-        const h = Math.max(1, Math.round(bmp.height * scale));
-        const canvas = new OffscreenCanvas(w, h);
-        const ctx = canvas.getContext('2d');
-        ctx.drawImage(bmp, 0, 0, w, h);
-        bmp.close();
-        const thumbBlob = await canvas.convertToBlob({ type: 'image/jpeg', quality: 0.75 });
-        return URL.createObjectURL(thumbBlob);
+        };
     } catch (_) {
         return null;
     }
+}
+
+async function createMicroThumbnail(blob, maxSize = 160) {
+    if (!blob) return null;
+    let bmp = null;
+    try {
+        if (typeof createImageBitmap === 'function') {
+            bmp = await createImageBitmap(blob);
+        }
+    } catch (_) {
+        bmp = null;
+    }
+
+    if (bmp) {
+        let canvas = null;
+        try {
+            const scale = Math.min(1, maxSize / Math.max(bmp.width, bmp.height));
+            const w = Math.max(1, Math.round(bmp.width * scale));
+            const h = Math.max(1, Math.round(bmp.height * scale));
+            if (typeof OffscreenCanvas !== 'undefined') {
+                canvas = new OffscreenCanvas(w, h);
+                const ctx = canvas.getContext('2d', { willReadFrequently: true }) || canvas.getContext('2d');
+                ctx.drawImage(bmp, 0, 0, w, h);
+                const thumbBlob = await canvas.convertToBlob({ type: 'image/jpeg', quality: 0.75 });
+                if (thumbBlob) return URL.createObjectURL(thumbBlob);
+            }
+            const domCanvas = document.createElement('canvas');
+            domCanvas.width = w;
+            domCanvas.height = h;
+            const ctx = domCanvas.getContext('2d', { willReadFrequently: true }) || domCanvas.getContext('2d');
+            ctx.drawImage(bmp, 0, 0, w, h);
+            const thumbBlob = await new Promise(resolve => domCanvas.toBlob(resolve, 'image/jpeg', 0.75));
+            domCanvas.width = 0;
+            domCanvas.height = 0;
+            if (thumbBlob) return URL.createObjectURL(thumbBlob);
+        } catch (_) {
+        } finally {
+            if (canvas) {
+                try { canvas.width = 0; canvas.height = 0; } catch (_) { }
+            }
+            try { bmp.close(); } catch (_) { }
+        }
+    }
+
+    try {
+        const img = await loadImageElementFromBlob(blob);
+        const srcW = img.naturalWidth || img.width;
+        const srcH = img.naturalHeight || img.height;
+        if (!srcW || !srcH) return null;
+        const scale = Math.min(1, maxSize / Math.max(srcW, srcH));
+        const w = Math.max(1, Math.round(srcW * scale));
+        const h = Math.max(1, Math.round(srcH * scale));
+        const domCanvas = document.createElement('canvas');
+        domCanvas.width = w;
+        domCanvas.height = h;
+        const ctx = domCanvas.getContext('2d', { willReadFrequently: true }) || domCanvas.getContext('2d');
+        ctx.drawImage(img, 0, 0, w, h);
+        const thumbBlob = await new Promise(resolve => domCanvas.toBlob(resolve, 'image/jpeg', 0.75));
+        domCanvas.width = 0;
+        domCanvas.height = 0;
+        return thumbBlob ? URL.createObjectURL(thumbBlob) : null;
+    } catch (_) {
+        return null;
+    }
+}
+
+let _nativeHeicSupported = null;
+const _loadedFallbackScripts = new Map();
+
+function loadScriptOnce(src) {
+    if (_loadedFallbackScripts.has(src)) {
+        return _loadedFallbackScripts.get(src);
+    }
+    const promise = new Promise((resolve, reject) => {
+        const script = document.createElement('script');
+        script.src = src;
+        script.async = true;
+        script.onload = () => resolve();
+        script.onerror = () => {
+            _loadedFallbackScripts.delete(src);
+            reject(new Error(`Failed to load script: ${src}`));
+        };
+        document.head.appendChild(script);
+    });
+    _loadedFallbackScripts.set(src, promise);
+    return promise;
 }
 
 // Dynamic Multi-Threaded HEIC Worker Pool
 // Supports minimum 2 parallel conversions on both PC & Mobile, scaling up to hardware power
 class HeicWorkerItem {
     constructor() {
-        this.worker = new Worker('lib/heic-worker.js?v=60');
+        this.worker = new Worker('lib/heic-worker.js?v=62');
         this.busy = false;
         this.currentResolve = null;
         this.currentReject = null;
@@ -994,7 +1211,7 @@ let _heicWorkerMsgId = 0;
  */
 function getTrueHardwarePowerForHeic() {
     const cores = (typeof navigator !== 'undefined' && navigator.hardwareConcurrency) || 4;
-    const isMobile = typeof navigator !== 'undefined' && (/Android|iPhone|iPad|iPod/i.test(navigator.userAgent) || (navigator.maxTouchPoints > 1 && window.innerWidth < 1024));
+    const isMobile = isMobileDevice();
     const ram = (typeof navigator !== 'undefined' && navigator.deviceMemory) || 4; // RAM in GB
 
     let safePower = 2; // Guaranteed minimum parallel on all devices
@@ -1004,20 +1221,20 @@ function getTrueHardwarePowerForHeic() {
         // Only high-end flagship phones (8+ cores AND 6GB+ RAM) can safely run 3 HEIC decodes.
         // Budget 8-core phones with low RAM (<=4GB) are capped at 2 parallel to prevent OOM tab crash.
         if (cores >= 8 && ram >= 6) {
-            safePower = 3;
+            safePower = 5;
         } else {
-            safePower = 2;
+            safePower = 4;
         }
     } else {
         // Desktop / Laptop PCs with high RAM and active cooling
         if (cores >= 12 && ram >= 16) {
             safePower = 8;
         } else if (cores >= 8 && ram >= 8) {
-            safePower = 6;
+            safePower = 7;
         } else if (cores >= 6 && ram >= 8) {
-            safePower = 4;
+            safePower = 5;
         } else if (cores >= 2 && ram >= 6) {
-            safePower = 3;
+            safePower = 4;
         } else {
             safePower = 2;
         }
@@ -1030,23 +1247,49 @@ function getMaxHeicWorkers() {
     return getTrueHardwarePowerForHeic();
 }
 
-function scheduleHeicPoolCleanup() {
-    if (_heicPoolIdleTimer) clearTimeout(_heicPoolIdleTimer);
-    _heicPoolIdleTimer = setTimeout(() => {
-        // Retain at least 2 standby workers during idle so subsequent drops have 0ms latency
-        while (_heicWorkers.length > 2) {
-            const idx = _heicWorkers.findIndex(w => !w.busy);
-            if (idx === -1) break;
-            const [w] = _heicWorkers.splice(idx, 1);
-            w.terminate();
-        }
-    }, 30000);
+function terminateIdleHeicWorkers(keepCount = 0) {
+    while (_heicWorkers.length > keepCount) {
+        const idx = _heicWorkers.findIndex(w => !w.busy);
+        if (idx === -1) break;
+        const [w] = _heicWorkers.splice(idx, 1);
+        w.terminate();
+    }
 }
 
-function prewarmHeicWorker() {
+function scheduleHeicPoolCleanup() {
+    if (_heicPoolIdleTimer) {
+        clearTimeout(_heicPoolIdleTimer);
+        _heicPoolIdleTimer = null;
+    }
+    if (_heicJobQueue.length > 0 || _heicWorkers.length === 0) return;
+
+    const isMobile = isMobileDevice();
+    const firstDelay = isMobile ? 4000 : 10000;
+    const keepStandby = isMobile ? 0 : 1;
+
+    _heicPoolIdleTimer = setTimeout(() => {
+        _heicPoolIdleTimer = null;
+        if (_heicJobQueue.length > 0) return;
+        terminateIdleHeicWorkers(keepStandby);
+        if (keepStandby > 0 && _heicWorkers.length > 0) {
+            _heicPoolIdleTimer = setTimeout(() => {
+                _heicPoolIdleTimer = null;
+                if (_heicJobQueue.length === 0) {
+                    terminateIdleHeicWorkers(0);
+                }
+            }, 15000);
+        }
+    }, firstDelay);
+}
+
+function prewarmHeicWorker(targetCount = 2) {
     try {
-        // Pre-warm minimum 2 parallel workers on startup (PC & Mobile)
-        while (_heicWorkers.length < 2) {
+        if (_heicPoolIdleTimer) {
+            clearTimeout(_heicPoolIdleTimer);
+            _heicPoolIdleTimer = null;
+        }
+        const target = Math.min(Math.max(1, targetCount), getMaxHeicWorkers());
+        while (_heicWorkers.length < target) {
             const item = new HeicWorkerItem();
             item.warmup();
             _heicWorkers.push(item);
@@ -1059,6 +1302,11 @@ function processNextHeicJob() {
     if (_heicJobQueue.length === 0) {
         scheduleHeicPoolCleanup();
         return;
+    }
+
+    if (_heicPoolIdleTimer) {
+        clearTimeout(_heicPoolIdleTimer);
+        _heicPoolIdleTimer = null;
     }
 
     let idleWorker = _heicWorkers.find(w => !w.busy);
@@ -1075,14 +1323,6 @@ function processNextHeicJob() {
     idleWorker.execute(job);
 }
 
-if (typeof window !== 'undefined') {
-    if (document.readyState === 'complete') {
-        prewarmHeicWorker();
-    } else {
-        window.addEventListener('load', prewarmHeicWorker, { once: true });
-    }
-}
-
 /**
  * Fast WebAssembly HEIC/HEIF Decoder via Dedicated Web Worker Pool
  * Minimum 2 parallel decoders in PC & Mobile, scaling up to hardware power.
@@ -1097,7 +1337,7 @@ function decodeHeicWithWasmWorker(file, quality = 0.82) {
                 id: msgId,
                 buffer,
                 quality,
-                resolve: (data) => {
+                resolve: async (data) => {
                     if (data.blob) {
                         return resolve({
                             blob: data.blob,
@@ -1109,8 +1349,8 @@ function decodeHeicWithWasmWorker(file, quality = 0.82) {
 
                     // Fallback for rawData if OffscreenCanvas not supported in worker
                     if (data.rawData) {
+                        const canvas = document.createElement('canvas');
                         try {
-                            const canvas = document.createElement('canvas');
                             canvas.width = data.width;
                             canvas.height = data.height;
                             const ctx = canvas.getContext('2d');
@@ -1127,7 +1367,11 @@ function decodeHeicWithWasmWorker(file, quality = 0.82) {
                                 tc.height = th;
                                 const tctx = tc.getContext('2d');
                                 tctx.drawImage(canvas, 0, 0, tw, th);
-                                tc.toBlob(tb => { thumbBlob = tb; tc.width = 0; tc.height = 0; }, 'image/jpeg', 0.75);
+                                thumbBlob = await new Promise(r => tc.toBlob(tb => {
+                                    tc.width = 0;
+                                    tc.height = 0;
+                                    r(tb || null);
+                                }, 'image/jpeg', 0.75));
                             } catch (_) { }
 
                             canvas.toBlob((blob) => {
@@ -1137,6 +1381,8 @@ function decodeHeicWithWasmWorker(file, quality = 0.82) {
                                 else reject(new Error('Canvas toBlob failed'));
                             }, 'image/jpeg', quality);
                         } catch (canvasErr) {
+                            canvas.width = 0;
+                            canvas.height = 0;
                             reject(canvasErr);
                         }
                         return;
@@ -1163,6 +1409,9 @@ let _mainThreadLibheif = null;
 function decodeHeicWithMainThreadWasm(buffer, quality = 0.82) {
     const run = async () => {
         if (!_mainThreadLibheif) {
+            if (typeof libheif === 'undefined' && (typeof window === 'undefined' || typeof window.libheif !== 'function')) {
+                await loadScriptOnce('lib/libheif-bundle.js?v=60');
+            }
             const factory = typeof libheif !== 'undefined' ? libheif : (typeof window !== 'undefined' ? window.libheif : null);
             if (typeof factory !== 'function') {
                 throw new Error('libheif WebAssembly is not available on window');
@@ -1278,64 +1527,83 @@ function decodeHeicWithMainThreadWasm(buffer, quality = 0.82) {
 }
 
 // Optimized Modern Image Processing Pipeline (Native WebAssembly SIMD/HEVC pipeline)
-async function processSingleImageFile(file) {
+async function processSingleImageFile(file, options = {}) {
+    const { silentToast = false } = options;
     let fileToProcess = file;
     let resolvedType = file.type;
     let heicDims = null;
     let heicThumbBlob = null;
+    let isHeicConverted = false;
     const ext = file.name ? file.name.split('.').pop().toLowerCase() : '';
     const isHeic = ext === 'heic' || ext === 'heif' || (resolvedType && (resolvedType.includes('heic') || resolvedType.includes('heif')));
 
     if (isHeic) {
         let convertedBlob = null;
-        let isHeicConverted = false;
+        let tier0Failed = false;
         const t0 = performance.now();
 
-        // Tier 0: Safari / Apple hardware native decode (<30ms)
-        try {
-            const bmp = await createImageBitmap(file);
-            if (bmp && bmp.width > 0 && bmp.height > 0) {
-                const w = bmp.width;
-                const h = bmp.height;
-                const oc = typeof OffscreenCanvas !== 'undefined'
-                    ? new OffscreenCanvas(w, h)
-                    : document.createElement('canvas');
-                oc.width = w;
-                oc.height = h;
-                const ctx = oc.getContext('2d');
-                ctx.drawImage(bmp, 0, 0);
+        // Tier 0: Safari / Apple hardware native decode (<30ms), skipped after first unsupported probe
+        if (_nativeHeicSupported !== false) {
+            let bmp = null;
+            let oc = null;
+            let tc = null;
+            try {
+                bmp = await createImageBitmap(file);
+                if (bmp && bmp.width > 0 && bmp.height > 0) {
+                    const w = bmp.width;
+                    const h = bmp.height;
+                    oc = typeof OffscreenCanvas !== 'undefined'
+                        ? new OffscreenCanvas(w, h)
+                        : document.createElement('canvas');
+                    oc.width = w;
+                    oc.height = h;
+                    const ctx = oc.getContext('2d', { willReadFrequently: true }) || oc.getContext('2d');
+                    ctx.drawImage(bmp, 0, 0);
+                    bmp.close();
+                    bmp = null;
 
-                let thumbBlob = null;
-                try {
-                    const scale = Math.min(1, 160 / Math.max(w, h));
-                    const tw = Math.max(1, Math.round(w * scale));
-                    const th = Math.max(1, Math.round(h * scale));
-                    const tc = typeof OffscreenCanvas !== 'undefined' ? new OffscreenCanvas(tw, th) : document.createElement('canvas');
-                    tc.width = tw;
-                    tc.height = th;
-                    const tctx = tc.getContext('2d');
-                    tctx.drawImage(oc, 0, 0, tw, th);
-                    if (tc.convertToBlob) thumbBlob = await tc.convertToBlob({ type: 'image/jpeg', quality: 0.75 });
-                    else if (tc.toBlob) thumbBlob = await new Promise(r => tc.toBlob(r, 'image/jpeg', 0.75));
-                    tc.width = 0;
-                    tc.height = 0;
-                } catch (_) { }
+                    let thumbPromise = Promise.resolve(null);
+                    try {
+                        const scale = Math.min(1, 160 / Math.max(w, h));
+                        const tw = Math.max(1, Math.round(w * scale));
+                        const th = Math.max(1, Math.round(h * scale));
+                        tc = typeof OffscreenCanvas !== 'undefined' ? new OffscreenCanvas(tw, th) : document.createElement('canvas');
+                        tc.width = tw;
+                        tc.height = th;
+                        const tctx = tc.getContext('2d', { willReadFrequently: true }) || tc.getContext('2d');
+                        tctx.drawImage(oc, 0, 0, tw, th);
+                        if (tc.convertToBlob) {
+                            thumbPromise = tc.convertToBlob({ type: 'image/jpeg', quality: 0.75 }).catch(() => null);
+                        } else if (tc.toBlob) {
+                            thumbPromise = new Promise(r => tc.toBlob(r, 'image/jpeg', 0.75));
+                        }
+                    } catch (_) { }
 
-                bmp.close();
-                if (oc.convertToBlob) {
-                    convertedBlob = await oc.convertToBlob({ type: 'image/jpeg', quality: 0.85 });
-                } else if (oc.toBlob) {
-                    convertedBlob = await new Promise(r => oc.toBlob(r, 'image/jpeg', 0.85));
+                    const fullPromise = oc.convertToBlob
+                        ? oc.convertToBlob({ type: 'image/jpeg', quality: 0.85 })
+                        : (oc.toBlob ? new Promise(r => oc.toBlob(r, 'image/jpeg', 0.85)) : Promise.resolve(null));
+
+                    const [fullRes, thumbRes] = await Promise.all([fullPromise, thumbPromise]);
+                    convertedBlob = fullRes;
+                    if (convertedBlob) {
+                        isHeicConverted = true;
+                        _nativeHeicSupported = true;
+                        heicDims = { width: w, height: h };
+                        heicThumbBlob = thumbRes || null;
+                    } else {
+                        tier0Failed = true;
+                    }
+                } else {
+                    tier0Failed = true;
                 }
-                oc.width = 0;
-                oc.height = 0;
-                if (convertedBlob) {
-                    isHeicConverted = true;
-                    heicDims = { width: w, height: h };
-                    heicThumbBlob = thumbBlob;
-                }
+            } catch (_) {
+                tier0Failed = true;
+            } finally {
+                if (bmp) { try { bmp.close(); } catch (_) { } }
+                if (tc) { try { tc.width = 0; tc.height = 0; } catch (_) { } }
+                if (oc) { try { oc.width = 0; oc.height = 0; } catch (_) { } }
             }
-        } catch (_) { }
+        }
 
         // Tier 1: Dedicated Off-Main-Thread WebAssembly Worker
         if (!isHeicConverted) {
@@ -1352,7 +1620,7 @@ async function processSingleImageFile(file) {
             }
         }
 
-        // Tier 2: Main-Thread WebAssembly via libheif-bundle.js (if worker blocked by file://)
+        // Tier 2: Main-Thread WebAssembly via libheif-bundle.js (lazy-loaded only on worker failure)
         if (!isHeicConverted) {
             try {
                 const buf = await file.arrayBuffer();
@@ -1368,9 +1636,15 @@ async function processSingleImageFile(file) {
             }
         }
 
-        // Tier 3: Universal fallback to heic-to.js
+        // Tier 3: Universal fallback to heic-to.js (lazy-loaded on demand)
         if (!isHeicConverted) {
-            const heicToFn = window.HeicTo?.heicTo || window.HeicTo || window.heicTo;
+            let heicToFn = window.HeicTo?.heicTo || window.HeicTo || window.heicTo;
+            if (!heicToFn) {
+                try {
+                    await loadScriptOnce('lib/heic-to.js?v=60');
+                    heicToFn = window.HeicTo?.heicTo || window.HeicTo || window.heicTo;
+                } catch (_) { }
+            }
             if (!heicToFn) {
                 showToast("HEIC Conversion Failed: Transcoding library not loaded.", { type: 'error' });
                 throw new Error("HEIC transcoder library is not loaded.");
@@ -1391,6 +1665,10 @@ async function processSingleImageFile(file) {
             }
         }
 
+        if (isHeicConverted && tier0Failed && _nativeHeicSupported === null) {
+            _nativeHeicSupported = false;
+        }
+
         if (convertedBlob) {
             const newName = file.name.replace(/\.[^/.]+$/, "") + '.jpg';
             fileToProcess = new File([convertedBlob], newName, { type: 'image/jpeg' });
@@ -1400,7 +1678,7 @@ async function processSingleImageFile(file) {
         const t1 = performance.now();
         const secs = ((t1 - t0) / 1000).toFixed(1);
         console.log(`[HEIC] Transcoded "${file.name}" in ${secs}s`);
-        if (typeof showToast === 'function') {
+        if (!silentToast && typeof showToast === 'function') {
             showToast(`HEIC converted in ${secs}s`);
         }
     }
@@ -1414,91 +1692,84 @@ async function processSingleImageFile(file) {
         else resolvedType = 'image/jpeg';
     }
 
-    const previewUrl = URL.createObjectURL(fileToProcess);
-
     // Fast dimensions: If already resolved from HEIC, bypass re-decoding
     let dims = heicDims;
     if (!dims) {
-        dims = await getFastImageDimensions(fileToProcess, previewUrl);
-        if (!dims) {
-            try {
-                const bmp = await createImageBitmap(fileToProcess);
-                dims = { width: bmp.width, height: bmp.height };
-                bmp.close();
-            } catch (_) { }
-        }
+        dims = await getFastImageDimensions(fileToProcess);
     }
 
     if (!dims) {
-        URL.revokeObjectURL(previewUrl);
         showToast(`Unable to decode "${fileToProcess.name}".`, { type: 'error' });
         return [];
     }
 
     const approxBytes = fileToProcess.size;
-    let thumbUrl = previewUrl;
+    let thumbUrl = null;
     if (heicThumbBlob) {
         thumbUrl = URL.createObjectURL(heicThumbBlob);
     } else {
         try {
-            const microThumb = await createMicroThumbnail(fileToProcess, 160);
-            if (microThumb) thumbUrl = microThumb;
+            thumbUrl = await createMicroThumbnail(fileToProcess, 160);
         } catch (_) { }
     }
+    if (!thumbUrl) {
+        thumbUrl = URL.createObjectURL(fileToProcess);
+    }
 
-    const isJpeg = (resolvedType === 'image/jpeg' || resolvedType === 'image/jpg');
-    let exactPdfSize = approxBytes + 1500;
-    let cachedBitmap = null;
-
-    if (!isJpeg) {
-        try {
-            const tempFileObj = {
-                file: fileToProcess,
-                previewUrl: previewUrl,
-                originalPreviewUrl: previewUrl,
-                width: dims.width,
-                height: dims.height
-            };
-            const processed = await processQualityRatio(
-                previewUrl,
-                resolvedType,
-                100,
-                approxBytes,
-                tempFileObj,
-                true
-            );
-            if (processed && processed.byteSize) {
-                exactPdfSize = processed.byteSize + 1500;
-            }
-            if (tempFileObj._cachedBitmap) {
-                cachedBitmap = tempFileObj._cachedBitmap;
-            }
-        } catch (_) { }
+    const recordId = Date.now() + Math.random().toString(36).substr(2, 5);
+    let origBlobKey = null;
+    if (isHeicConverted) {
+        origBlobKey = `orig-${recordId}`;
+        const putPromise = blobVault.put(origBlobKey, fileToProcess);
+        const backpressureLimit = isMobileDevice() ? 4 : 8;
+        if (blobVault.pendingWriteCount >= backpressureLimit) {
+            await putPromise;
+        } else {
+            putPromise.catch(() => { });
+        }
     }
 
     const fileRecord = {
-        id: Date.now() + Math.random().toString(36).substr(2, 5),
-        file: fileToProcess,
-        originalFile: fileToProcess,
+        id: recordId,
+        _origBlobKey: origBlobKey,
+        _curBlobKey: origBlobKey,
+        _originalFileRef: isHeicConverted ? null : fileToProcess,
+        _currentFileRef: isHeicConverted ? null : fileToProcess,
+        _wasHeicConverted: isHeicConverted,
         isEdited: false,
-        dataUrl: previewUrl,
-        originalDataUrl: previewUrl,
-        previewUrl: previewUrl,
-        originalPreviewUrl: previewUrl,
+        editCount: 0,
         thumbUrl: thumbUrl,
         quality: 100,
+        originalWidth: dims.width,
+        originalHeight: dims.height,
         width: dims.width,
         height: dims.height,
         name: fileToProcess.name,
         originalBytes: approxBytes,
         currentBytes: approxBytes,
-        exactPdfSize: exactPdfSize,
+        exactPdfSize: approxBytes + 1500,
         sizeText: formatFileSize(approxBytes),
+        originalType: resolvedType,
         type: resolvedType
     };
-    if (cachedBitmap) {
-        fileRecord._cachedBitmap = cachedBitmap;
+
+    const isJpeg = (resolvedType === 'image/jpeg' || resolvedType === 'image/jpg');
+    if (!isJpeg) {
+        try {
+            const processed = await processQualityRatio(
+                null,
+                resolvedType,
+                100,
+                approxBytes,
+                fileRecord,
+                true
+            );
+            if (processed && processed.byteSize) {
+                fileRecord.exactPdfSize = processed.byteSize + 1500;
+            }
+        } catch (_) { }
     }
+
     fileRecord.sizeFingerprint = getFileSizeFingerprint(fileRecord);
 
     return [fileRecord];
@@ -1523,20 +1794,29 @@ async function processFiles(files) {
         return;
     }
 
+    let heicCount = 0;
     let hasHeicOrPdf = false;
     validFiles.forEach(file => {
         const ext = file.name ? file.name.split('.').pop().toLowerCase() : '';
-        if (ext === 'heic' || ext === 'heif' || ext === 'pdf' || (file.type && (file.type.includes('heic') || file.type.includes('heif') || file.type.includes('pdf')))) {
-            hasHeicOrPdf = true;
-        }
+        const isHeicFile = ext === 'heic' || ext === 'heif' || (file.type && (file.type.includes('heic') || file.type.includes('heif')));
+        const isPdfFile = ext === 'pdf' || (file.type && file.type.includes('pdf'));
+        if (isHeicFile) heicCount++;
+        if (isHeicFile || isPdfFile) hasHeicOrPdf = true;
     });
+
+    if (heicCount > 0) {
+        prewarmHeicWorker(heicCount);
+    }
 
     if (hasHeicOrPdf) {
         await new Promise(r => setTimeout(r, 16));
     }
 
+    const batchStartMs = performance.now();
+    const isBatch = validFiles.length > 1;
+
     // Show full-bar processing in sticky bar across the entire div
-    updateStickyProgress(true, validFiles.length > 1
+    updateStickyProgress(true, isBatch
         ? `Processing 1 of ${validFiles.length}...`
         : 'Processing file...');
 
@@ -1579,7 +1859,7 @@ async function processFiles(files) {
             if (isPdf) {
                 return await processPdfFile(file);
             } else {
-                return await processSingleImageFile(file).catch(err => {
+                return await processSingleImageFile(file, { silentToast: isBatch }).catch(err => {
                     console.error("Skipping failed image file during extraction:", file.name, err);
                     return [];
                 });
@@ -1587,6 +1867,11 @@ async function processFiles(files) {
         }, fileConcurrency);
 
         const allRecords = resultsArray.flat().filter(rec => rec !== null && rec !== undefined);
+        let heicConvertedCount = 0;
+        allRecords.forEach(rec => {
+            if (rec._wasHeicConverted) heicConvertedCount++;
+            delete rec._wasHeicConverted;
+        });
 
         if (allRecords.length > 0) {
             if (STATE.settings.batchQuality !== 'custom') {
@@ -1606,6 +1891,11 @@ async function processFiles(files) {
             }
             updateUIState();
 
+            if (isBatch && heicConvertedCount > 0) {
+                const batchSecs = ((performance.now() - batchStartMs) / 1000).toFixed(1);
+                showToast(`Converted ${heicConvertedCount} HEIC image${heicConvertedCount > 1 ? 's' : ''} in ${batchSecs}s`, { type: 'success' });
+            }
+
             // Bitmaps are decoded on-demand or just-in-time on slider touch/hover to prevent bulk memory spikes
         }
     } finally {
@@ -1624,30 +1914,25 @@ function formatFileSize(bytes) {
 }
 
 function prewarmFileBitmap(fileObj) {
-    if (!fileObj || fileObj._cachedBitmap || typeof createImageBitmap !== 'function') return;
-    const isMobile = typeof navigator !== 'undefined' && /Android|iPhone|iPad|iPod/i.test(navigator.userAgent);
-    // On mobile devices, keep at most 1 heavy bitmap in memory to prevent mobile browser memory pressure
-    if (isMobile) {
-        STATE.files.forEach(f => {
-            if (f !== fileObj && f._cachedBitmap) {
-                try { f._cachedBitmap.close(); } catch (_) { }
-                f._cachedBitmap = null;
-            }
-        });
+    if (!fileObj || fileObj._cachedBitmap || fileObj._prewarmingBitmap || typeof createImageBitmap !== 'function') return;
+    if (isMobileDevice()) {
+        closeAllCachedBitmaps(fileObj);
     }
-    try {
-        if (fileObj.file) {
-            createImageBitmap(fileObj.file).then(bmp => {
-                if (!fileObj._cachedBitmap) fileObj._cachedBitmap = bmp;
-            }).catch(() => { });
-        } else if (fileObj.previewUrl) {
-            fetch(fileObj.previewUrl).then(r => r.blob()).then(b => {
-                return createImageBitmap(b);
-            }).then(bmp => {
-                if (!fileObj._cachedBitmap) fileObj._cachedBitmap = bmp;
-            }).catch(() => { });
+    fileObj._prewarmingBitmap = true;
+    getCurrentBlob(fileObj).then(blob => {
+        if (!blob || fileObj._cachedBitmap) return null;
+        return createImageBitmap(blob);
+    }).then(bmp => {
+        if (bmp) {
+            if (!fileObj._cachedBitmap) {
+                setCachedBitmap(fileObj, bmp);
+            } else {
+                try { bmp.close(); } catch (_) { }
+            }
         }
-    } catch (_) { }
+    }).catch(() => { }).finally(() => {
+        fileObj._prewarmingBitmap = false;
+    });
 }
 
 function updateSizeBadge(badge, label, bytes) {
@@ -1697,21 +1982,49 @@ function updateSizeBadge(badge, label, bytes) {
     }, 180);
 }
 
+function clearQualityCacheForFile(fileObj) {
+    if (!fileObj) return;
+    const prefix = `${fileObj.id}:`;
+    for (const key of Array.from(qualityRatioCache.keys())) {
+        if (typeof key === 'string' && key.startsWith(prefix)) {
+            evictQualityCacheBucket(key);
+        }
+    }
+    if (fileObj.previewUrl) evictQualityCacheBucket(fileObj.previewUrl);
+    if (fileObj.dataUrl) evictQualityCacheBucket(fileObj.dataUrl);
+}
+
 function revokeFileObjectUrls(fileObj) {
     if (!fileObj) return;
     if (fileObj._cachedBitmap) {
         try { fileObj._cachedBitmap.close(); } catch (_) { }
         fileObj._cachedBitmap = null;
     }
+    clearQualityCacheForFile(fileObj);
     if (fileObj.previewUrl && fileObj.previewUrl.startsWith('blob:')) {
         URL.revokeObjectURL(fileObj.previewUrl);
+        fileObj.previewUrl = null;
     }
     if (fileObj.originalPreviewUrl && fileObj.originalPreviewUrl.startsWith('blob:') && fileObj.originalPreviewUrl !== fileObj.previewUrl) {
         URL.revokeObjectURL(fileObj.originalPreviewUrl);
+        fileObj.originalPreviewUrl = null;
     }
     if (fileObj.thumbUrl && fileObj.thumbUrl.startsWith('blob:') && fileObj.thumbUrl !== fileObj.previewUrl) {
         URL.revokeObjectURL(fileObj.thumbUrl);
+        fileObj.thumbUrl = null;
     }
+    if (fileObj._origBlobKey) {
+        blobVault.delete(fileObj._origBlobKey);
+        fileObj._origBlobKey = null;
+    }
+    if (fileObj._curBlobKey) {
+        blobVault.delete(fileObj._curBlobKey);
+        fileObj._curBlobKey = null;
+    }
+    fileObj._originalFileRef = null;
+    fileObj._currentFileRef = null;
+    fileObj.file = null;
+    fileObj.originalFile = null;
 }
 
 let _undoStash = null;
@@ -1765,7 +2078,17 @@ function clearAllFiles() {
 /* ==========================================================================
    UI Redrawing & Canvas Generation
    ========================================================================== */
-function updateUIState() {
+function updateActiveCardHighlight() {
+    if (!DOM.imageListContainer) return;
+    const nodes = DOM.imageListContainer.querySelectorAll('.image-item-node');
+    nodes.forEach((node) => {
+        const idx = parseInt(node.dataset.index, 10);
+        node.classList.toggle('is-active', idx === STATE.activePageIdx);
+    });
+}
+
+function updateUIState(options = {}) {
+    const { activeOnly = false } = options;
     const fileCount = STATE.files.length;
     if (DOM.fileCount) DOM.fileCount.textContent = fileCount;
     const desktopCount = document.getElementById('desktopFileCount');
@@ -1795,6 +2118,7 @@ function updateUIState() {
         DOM.previewPlaceholder.style.display = 'flex';
         const existingSheet = DOM.virtualPreviewCanvas.querySelector('.virtual-pdf-sheet');
         if (existingSheet) existingSheet.remove();
+        revokeActiveLayoutPreviewUrl();
 
         DOM.previewPagination.style.display = 'none';
 
@@ -1821,6 +2145,12 @@ function updateUIState() {
             STATE.activePageIdx = 0;
         }
 
+        if (activeOnly) {
+            updateActiveCardHighlight();
+            renderVirtualLayoutPreview();
+            return;
+        }
+
         recalculateEstimatedPDFSize();
         renderUploadedGrid();
         renderVirtualLayoutPreview();
@@ -1842,14 +2172,24 @@ function renderUploadedGrid() {
         const isFirst = index === 0;
         const isLast = index === STATE.files.length - 1;
 
-        const isEdited = fileObj.dataUrl !== fileObj.originalDataUrl || fileObj.filters || fileObj.rotation || fileObj.flipH || fileObj.flipV || fileObj.pageSizeOverride || fileObj.marginOverride || (fileObj.resize && fileObj.resize.dirty);
+        const isEdited = Boolean(
+            fileObj.isEdited ||
+            fileObj.editCount ||
+            fileObj.filters ||
+            fileObj.rotation ||
+            fileObj.flipH ||
+            fileObj.flipV ||
+            (fileObj.pageSizeOverride && fileObj.pageSizeOverride !== 'global') ||
+            (fileObj.marginOverride && fileObj.marginOverride !== 'global') ||
+            (fileObj.resize && fileObj.resize.dirty)
+        );
         const sizeIsCurrent = fileObj.exactPdfSize &&
             fileObj.sizeFingerprint === getFileSizeFingerprint(fileObj);
         const individualSize = sizeIsCurrent ? fileObj.exactPdfSize : 0;
 
         const currentQuality = fileObj.quality || 100;
         const qualityLabel = currentQuality === 100 ? 'Original' : `${currentQuality}%`;
-        const thumbSrc = fileObj.thumbUrl || fileObj.previewUrl || fileObj.dataUrl;
+        const thumbSrc = fileObj.thumbUrl || fileObj.previewUrl || fileObj.dataUrl || '';
 
         item.innerHTML = `
             <div class="node-content-body">
@@ -1966,8 +2306,9 @@ function renderUploadedGrid() {
 
         item.addEventListener('click', (e) => {
             if (e.target.closest('button') || e.target.closest('i') || e.target.closest('input')) return;
+            if (STATE.activePageIdx === index) return;
             STATE.activePageIdx = index;
-            updateUIState();
+            updateUIState({ activeOnly: true });
         });
 
         item.addEventListener('dragstart', (e) => {
@@ -2057,7 +2398,7 @@ function renderUploadedGrid() {
     DOM.imageListContainer.appendChild(gridFragment);
 
     if (typeof lucide !== 'undefined') {
-        lucide.createIcons();
+        lucide.createIcons({ nodes: [DOM.imageListContainer] });
     }
 }
 
@@ -2101,13 +2442,28 @@ function removeFile(index) {
     stashRemovedFiles([{ index, fileObj: removed }], prevActive, `Removed "${removed.name}"`);
 }
 
+let _activeLayoutPreview = { key: null, url: null };
+let _previewRenderGen = 0;
+
+function revokeActiveLayoutPreviewUrl() {
+    if (_activeLayoutPreview.url && _activeLayoutPreview.url.startsWith('blob:')) {
+        URL.revokeObjectURL(_activeLayoutPreview.url);
+    }
+    _activeLayoutPreview.key = null;
+    _activeLayoutPreview.url = null;
+}
+
 function renderVirtualLayoutPreview() {
     const oldSheet = DOM.virtualPreviewCanvas.querySelector('.virtual-pdf-sheet');
     if (oldSheet) oldSheet.remove();
 
     const activeFile = STATE.files[STATE.activePageIdx];
-    if (!activeFile) return;
+    if (!activeFile) {
+        revokeActiveLayoutPreviewUrl();
+        return;
+    }
 
+    const gen = ++_previewRenderGen;
     const sheet = document.createElement('div');
     sheet.className = 'virtual-pdf-sheet';
 
@@ -2155,9 +2511,26 @@ function renderVirtualLayoutPreview() {
     }
 
     const imgElement = document.createElement('img');
-    imgElement.src = activeFile.previewUrl || activeFile.dataUrl;
     imgElement.className = 'virtual-sheet-image';
     imgElement.decoding = 'async';
+
+    const previewKey = `${activeFile.id}:${activeFile.editCount || 0}`;
+    if (_activeLayoutPreview.key === previewKey && _activeLayoutPreview.url) {
+        imgElement.src = _activeLayoutPreview.url;
+    } else {
+        if (activeFile.thumbUrl) {
+            imgElement.src = activeFile.thumbUrl;
+        }
+        getCurrentBlob(activeFile).then((blob) => {
+            if (!blob || gen !== _previewRenderGen) return;
+            const freshUrl = URL.createObjectURL(blob);
+            revokeActiveLayoutPreviewUrl();
+            _activeLayoutPreview = { key: previewKey, url: freshUrl };
+            if (imgElement.isConnected) {
+                imgElement.src = freshUrl;
+            }
+        }).catch(() => { });
+    }
 
     sheet.style.padding = `${marginPercent}%`;
 
@@ -2197,8 +2570,9 @@ function renderVirtualLayoutPreview() {
 }
 
 function navigatePreview(dir) {
-    STATE.activePageIdx += dir;
-    updateUIState();
+    if (STATE.files.length === 0) return;
+    STATE.activePageIdx = Math.max(0, Math.min(STATE.files.length - 1, STATE.activePageIdx + dir));
+    updateUIState({ activeOnly: true });
 }
 
 /* ==========================================================================
@@ -2382,7 +2756,40 @@ async function ensureJpegDataUrl(dataUrl) {
     });
 }
 
-// Save Images -> Separate Images (Batch JPG downloads using cache directly),stricly jpg
+async function resolveImageBlobForExport(fileObj, forceJpeg = true) {
+    const quality = fileObj.quality || 100;
+    const isNativeJpeg = fileObj.type === 'image/jpeg' || fileObj.type === 'image/jpg';
+    const isUnedited = !fileObj.isEdited && (!fileObj.editCount || fileObj.editCount === 0);
+
+    if (quality === 100 && (isNativeJpeg || (!forceJpeg && isUnedited))) {
+        const directBlob = await getCurrentBlob(fileObj);
+        if (directBlob) return directBlob;
+    }
+
+    const bucketKey = getQualityCacheBucketKey(fileObj);
+    const qualityCache = bucketKey ? qualityRatioCache.get(bucketKey) : null;
+    const cacheKey = `${quality}|${fileObj.type}`;
+
+    if (qualityCache && qualityCache.has(cacheKey)) {
+        const cached = await qualityCache.get(cacheKey);
+        if (cached && cached.blob) return cached.blob;
+        if (cached && cached.url) return await (await fetch(cached.url)).blob();
+    }
+
+    const processed = await processQualityRatio(
+        null,
+        fileObj.type,
+        quality,
+        fileObj.currentBytes || fileObj.originalBytes,
+        fileObj,
+        false
+    );
+    if (processed && processed.blob) return processed.blob;
+    if (processed && processed.url) return await (await fetch(processed.url)).blob();
+    return await getCurrentBlob(fileObj);
+}
+
+// Save Images -> Separate Images (Batch JPG downloads using cache directly), strictly jpg
 async function saveSeparateImages() {
     if (STATE.files.length === 0 || STATE.compiling) return;
     closeAllStickyDropdowns();
@@ -2397,39 +2804,14 @@ async function saveSeparateImages() {
             const fileObj = STATE.files[i];
             updateStickyProgress(true, `Saving image ${i + 1} of ${total}...`);
 
-            const quality = fileObj.quality || 100;
             const cleanName = customBase || (fileObj.name || `image_${i + 1}`).replace(/\.[^/.]+$/, "").replace(/[^\w\s-]/gi, '').trim().replace(/\s+/g, "_") || `image_${i + 1}`;
             const fileName = total > 1 ? `${cleanName}_${i + 1}.jpg` : `${cleanName}${customBase ? '' : '_extracted'}.jpg`;
 
-            let downloadUrl = null;
-            let revokeNeeded = false;
-
-            // 1. Quality 100% and unedited: use original file/preview directly
-            const isNativeJpeg = fileObj.type === 'image/jpeg' || fileObj.type === 'image/jpg';
-            if (quality === 100 && isNativeJpeg && (!fileObj.editCount || fileObj.editCount === 0)) {
-                downloadUrl = fileObj.previewUrl || fileObj.dataUrl;
-            } else {
-                // 2. Check if already compressed by slider in cache
-                const qualityCache = qualityRatioCache.get(fileObj.previewUrl || fileObj.dataUrl);
-                const cacheKey = `${quality}|${fileObj.type}`;
-
-                if (qualityCache && qualityCache.has(cacheKey)) {
-                    const cached = await qualityCache.get(cacheKey);
-                    downloadUrl = cached.blob ? URL.createObjectURL(cached.blob) : cached.url;
-                    if (cached.blob) revokeNeeded = true;
-                } else {
-                    const processed = await processQualityRatio(
-                        fileObj.previewUrl || fileObj.dataUrl,
-                        fileObj.type,
-                        quality,
-                        fileObj.currentBytes || fileObj.originalBytes,
-                        fileObj,
-                        false
-                    );
-                    downloadUrl = processed.blob ? URL.createObjectURL(processed.blob) : processed.url;
-                    if (processed.blob) revokeNeeded = true;
-                }
+            const outBlob = await resolveImageBlobForExport(fileObj, true);
+            if (!outBlob) {
+                throw new Error(`Missing image data for "${fileObj.name}"`);
             }
+            const downloadUrl = URL.createObjectURL(outBlob);
 
             const link = document.createElement('a');
             link.href = downloadUrl;
@@ -2438,9 +2820,7 @@ async function saveSeparateImages() {
             link.click();
             document.body.removeChild(link);
 
-            if (revokeNeeded) {
-                setTimeout(() => URL.revokeObjectURL(downloadUrl), 10000);
-            }
+            setTimeout(() => URL.revokeObjectURL(downloadUrl), 10000);
 
             if (i < total - 1) {
                 await delay(350);
@@ -2480,39 +2860,13 @@ async function saveZipImages() {
         for (let i = 0; i < total; i++) {
             updateStickyProgress(true, `Adding image ${i + 1} of ${total}...`);
             const fileObj = STATE.files[i];
-            const quality = fileObj.quality || 100;
             const cleanName = (fileObj.name || `image_${i + 1}`).replace(/\.[^/.]+$/, "").replace(/[^\w\s-]/gi, '').trim().replace(/\s+/g, "_") || `image_${i + 1}`;
-
-            let finalBlob = null;
-
-            // 1. If 100% and unedited, take the existing file directly (0ms)
-            if (quality === 100 && fileObj.file && (!fileObj.editCount || fileObj.editCount === 0)) {
-                finalBlob = fileObj.file;
-            } else {
-                // 2. Already compressed when slider moved? Instant cache hit!
-                const qualityCache = qualityRatioCache.get(fileObj.previewUrl || fileObj.dataUrl);
-                const cacheKey = `${quality}|${fileObj.type}`;
-
-                if (qualityCache && qualityCache.has(cacheKey)) {
-                    const cached = await qualityCache.get(cacheKey);
-                    finalBlob = cached.blob;
-                }
-
-                // 3. Fallback only if not in cache yet
-                if (!finalBlob) {
-                    const processed = await processQualityRatio(
-                        fileObj.previewUrl || fileObj.dataUrl,
-                        fileObj.type,
-                        quality,
-                        fileObj.currentBytes || fileObj.originalBytes,
-                        fileObj,
-                        false
-                    );
-                    finalBlob = processed.blob || await (await fetch(processed.url)).blob();
-                }
+            const finalBlob = await resolveImageBlobForExport(fileObj, false);
+            if (!finalBlob) {
+                throw new Error(`Missing image data for "${fileObj.name}"`);
             }
 
-            const ext = (fileObj.type && fileObj.type.includes('png')) ? 'png' : 'jpg';
+            const ext = (finalBlob.type && finalBlob.type.includes('png')) ? 'png' : 'jpg';
             const fileName = total > 1 ? `${cleanName}_${i + 1}.${ext}` : `${cleanName}.${ext}`;
 
             zip.file(fileName, finalBlob);
@@ -2529,13 +2883,14 @@ async function saveZipImages() {
         );
 
         const zipName = `${getCustomBaseFilename('pictopdf_images')}.zip`;
+        const zipUrl = URL.createObjectURL(zipBlob);
         const link = document.createElement('a');
-        link.href = URL.createObjectURL(zipBlob);
+        link.href = zipUrl;
         link.download = zipName;
         document.body.appendChild(link);
         link.click();
         document.body.removeChild(link);
-        setTimeout(() => URL.revokeObjectURL(link.href), 15000);
+        setTimeout(() => URL.revokeObjectURL(zipUrl), 15000);
 
         showToast(`Saved ${total} images in ${zipName}`, { type: 'success' });
     } catch (err) {
@@ -2558,37 +2913,14 @@ async function downloadSingleImage(index) {
     if (!fileObj) return;
 
     try {
-        const quality = fileObj.quality || 100;
         const cleanName = fileObj.name.replace(/\.[^/.]+$/, "").replace(/[^\w\s-]/gi, '').replace(/\s+/g, "_");
         const fileName = `${cleanName}_extracted.jpg`;
 
-        let downloadUrl = null;
-        let revokeNeeded = false;
-
-        const isNativeJpeg = fileObj.type === 'image/jpeg' || fileObj.type === 'image/jpg';
-        if (quality === 100 && isNativeJpeg && (!fileObj.editCount || fileObj.editCount === 0)) {
-            downloadUrl = fileObj.previewUrl || fileObj.dataUrl;
-        } else {
-            const qualityCache = qualityRatioCache.get(fileObj.previewUrl || fileObj.dataUrl);
-            const cacheKey = `${quality}|${fileObj.type}`;
-
-            if (qualityCache && qualityCache.has(cacheKey)) {
-                const cached = await qualityCache.get(cacheKey);
-                downloadUrl = cached.blob ? URL.createObjectURL(cached.blob) : cached.url;
-                if (cached.blob) revokeNeeded = true;
-            } else {
-                const processed = await processQualityRatio(
-                    fileObj.previewUrl || fileObj.dataUrl,
-                    fileObj.type,
-                    quality,
-                    fileObj.currentBytes || fileObj.originalBytes,
-                    fileObj,
-                    false
-                );
-                downloadUrl = processed.blob ? URL.createObjectURL(processed.blob) : processed.url;
-                if (processed.blob) revokeNeeded = true;
-            }
+        const outBlob = await resolveImageBlobForExport(fileObj, true);
+        if (!outBlob) {
+            throw new Error('Could not read image data');
         }
+        const downloadUrl = URL.createObjectURL(outBlob);
 
         const link = document.createElement('a');
         link.href = downloadUrl;
@@ -2597,9 +2929,7 @@ async function downloadSingleImage(index) {
         link.click();
         document.body.removeChild(link);
 
-        if (revokeNeeded) {
-            setTimeout(() => URL.revokeObjectURL(downloadUrl), 10000);
-        }
+        setTimeout(() => URL.revokeObjectURL(downloadUrl), 10000);
     } catch (err) {
         console.error("Failed to download image:", err);
         showToast("Failed to download image. Please try again.", { type: 'error' });
@@ -2641,25 +2971,35 @@ async function compilePDFDocument(progressCallback, cancellationToken = null, fo
 
     if (mode === 'single') {
         let doc = null;
+        const lookahead = isMobileDevice() ? 2 : 4;
+        const pendingWindow = new Array(count);
 
-        const processingPromises = STATE.files.map(imgData => {
-            const quality = imgData.quality || 100;
-            return processQualityRatio(
-                imgData.previewUrl || imgData.dataUrl,
-                imgData.type,
-                quality,
-                imgData.currentBytes || imgData.originalBytes,
-                imgData,
+        const enqueuePage = (idx) => {
+            if (idx >= count || pendingWindow[idx]) return;
+            const item = STATE.files[idx];
+            pendingWindow[idx] = processQualityRatio(
+                null,
+                item.type,
+                item.quality || 100,
+                item.currentBytes || item.originalBytes,
+                item,
                 false
             );
-        });
+        };
+
+        for (let k = 0; k < Math.min(lookahead, count); k++) {
+            enqueuePage(k);
+        }
 
         for (let i = 0; i < count; i++) {
             if (cancellationToken && cancellationToken.cancelled) return null;
             if (progressCallback) await progressCallback(i, count);
 
+            enqueuePage(i + lookahead);
+
             const imgData = STATE.files[i];
-            const processedImage = await processingPromises[i];
+            const processedImage = await pendingWindow[i];
+            pendingWindow[i] = null;
 
             const imageBytes = processedImage.byteSize || imgData.currentBytes || imgData.originalBytes;
             imgData.exactPdfSize = imageBytes + 1500;
@@ -2717,7 +3057,7 @@ async function compilePDFDocument(progressCallback, cancellationToken = null, fo
             const quality = imgData.quality || 100;
 
             const processedImage = await processQualityRatio(
-                imgData.previewUrl || imgData.dataUrl,
+                null,
                 imgData.type,
                 quality,
                 imgData.currentBytes || imgData.originalBytes,
@@ -2811,9 +3151,26 @@ let activeCanvasTasks = 0;
 const canvasTaskWaiters = [];
 const qualityRatioCache = new Map();
 
+function getQualityCacheBucketKey(fileObj, fallbackSource = null) {
+    if (fileObj && fileObj.id !== undefined) {
+        return `${fileObj.id}:${fileObj.editCount || 0}`;
+    }
+    return fallbackSource;
+}
+
+function evictQualityCacheBucket(bucketKey) {
+    const bucket = qualityRatioCache.get(bucketKey);
+    if (!bucket) return;
+    qualityRatioCache.delete(bucketKey);
+    for (const entryPromise of bucket.values()) {
+        Promise.resolve(entryPromise).then((res) => {
+            if (res && typeof res.revoke === 'function') res.revoke();
+        }).catch(() => { });
+    }
+}
+
 function getCanvasConcurrency() {
-    const isMobile = typeof navigator !== 'undefined' && (/Android|iPhone|iPad|iPod/i.test(navigator.userAgent) || (navigator.maxTouchPoints > 1 && window.innerWidth < 1024));
-    if (isMobile) return 1;
+    if (isMobileDevice()) return 1;
     const cores = (typeof navigator !== 'undefined' && navigator.hardwareConcurrency) || 2;
     // On dual-core or low-core laptops, 1 task at a time avoids memory and bus contention
     if (cores <= 4) return 1;
@@ -2859,8 +3216,7 @@ function getSharedOffscreenCanvas(width, height) {
 
 function scheduleSharedCanvasCleanup() {
     if (_sharedCanvasCleanupTimer) clearTimeout(_sharedCanvasCleanupTimer);
-    const isMobile = typeof navigator !== 'undefined' && /Android|iPhone|iPad|iPod/i.test(navigator.userAgent);
-    const timeoutMs = isMobile ? 4000 : 8000;
+    const timeoutMs = isMobileDevice() ? 4000 : 8000;
     _sharedCanvasCleanupTimer = setTimeout(() => {
         _sharedCanvasCleanupTimer = null;
         if (_sharedOffscreenCanvas) {
@@ -2899,8 +3255,7 @@ function getSharedDomCanvas(width, height) {
 
 function scheduleSharedDomCanvasCleanup() {
     if (_sharedDomCleanupTimer) clearTimeout(_sharedDomCleanupTimer);
-    const isMobile = typeof navigator !== 'undefined' && (/Android|iPhone|iPad|iPod/i.test(navigator.userAgent) || (navigator.maxTouchPoints > 1 && window.innerWidth < 1024));
-    const timeoutMs = isMobile ? 4000 : 8000;
+    const timeoutMs = isMobileDevice() ? 4000 : 8000;
     _sharedDomCleanupTimer = setTimeout(() => {
         _sharedDomCleanupTimer = null;
         if (_sharedDomCanvas) {
@@ -2908,6 +3263,45 @@ function scheduleSharedDomCanvasCleanup() {
             _sharedDomCanvas.height = 0;
         }
     }, timeoutMs);
+}
+
+function buildQualityResult(jpegBlob) {
+    let _dataUrl = null;
+    let _uint8Array = null;
+    let _blobUrl = null;
+
+    return {
+        get url() {
+            if (!_blobUrl && jpegBlob) _blobUrl = URL.createObjectURL(jpegBlob);
+            return _blobUrl;
+        },
+        blob: jpegBlob,
+        format: 'JPEG',
+        byteSize: jpegBlob.size,
+        revoke() {
+            if (_blobUrl) {
+                URL.revokeObjectURL(_blobUrl);
+                _blobUrl = null;
+            }
+        },
+        async getDataUrl() {
+            if (!_dataUrl) {
+                _dataUrl = await new Promise((resolve, reject) => {
+                    const reader = new FileReader();
+                    reader.onload = () => resolve(reader.result);
+                    reader.onerror = reject;
+                    reader.readAsDataURL(jpegBlob);
+                });
+            }
+            return _dataUrl;
+        },
+        async getUint8Array() {
+            if (!_uint8Array) {
+                _uint8Array = new Uint8Array(await jpegBlob.arrayBuffer());
+            }
+            return _uint8Array;
+        }
+    };
 }
 
 // Fast Hardware-Accelerated Quality Compressor (Exact Original Dimensions, Single-Pass)
@@ -2926,21 +3320,13 @@ async function processQualityRatio(sourceData, mimeType, quality, knownByteSize 
             format: 'JPEG',
             byteSize: byteSize || (fileObj ? fileObj.currentBytes || fileObj.originalBytes : null),
             getUint8Array: async () => {
-                const isUnedited = (!fileObj) || (
-                    (!fileObj.isEdited) &&
-                    (!fileObj.editCount || fileObj.editCount === 0) &&
-                    (!fileObj.rotation || fileObj.rotation === 0) &&
-                    (fileObj.previewUrl === fileObj.originalPreviewUrl)
-                );
-                if (isUnedited && fileObj && fileObj.file) {
-                    try {
-                        return new Uint8Array(await fileObj.file.arrayBuffer());
-                    } catch (_) { }
-                }
-                if (fileObj && fileObj.isEdited && fileObj.file) {
-                    try {
-                        return new Uint8Array(await fileObj.file.arrayBuffer());
-                    } catch (_) { }
+                if (fileObj) {
+                    const blob = await getCurrentBlob(fileObj);
+                    if (blob) {
+                        try {
+                            return new Uint8Array(await blob.arrayBuffer());
+                        } catch (_) { }
+                    }
                 }
                 if (typeof sourceData === 'string' && (sourceData.startsWith('blob:') || sourceData.startsWith('data:'))) {
                     try {
@@ -2953,36 +3339,45 @@ async function processQualityRatio(sourceData, mimeType, quality, knownByteSize 
         };
     }
 
-    let qualityCache = qualityRatioCache.get(sourceData);
-    if (!qualityCache) {
+    const bucketKey = getQualityCacheBucketKey(fileObj, sourceData);
+    let qualityCache = bucketKey ? qualityRatioCache.get(bucketKey) : null;
+    if (bucketKey && !qualityCache) {
         qualityCache = new Map();
-        qualityRatioCache.set(sourceData, qualityCache);
-        if (qualityRatioCache.size > 500) {
-            qualityRatioCache.delete(qualityRatioCache.keys().next().value);
+        qualityRatioCache.set(bucketKey, qualityCache);
+        const maxBuckets = isMobileDevice() ? 16 : 64;
+        while (qualityRatioCache.size > maxBuckets) {
+            evictQualityCacheBucket(qualityRatioCache.keys().next().value);
         }
     }
     const cacheKey = `${quality}|${mimeType}`;
-    if (qualityCache.has(cacheKey)) {
+    if (qualityCache && qualityCache.has(cacheKey)) {
         return qualityCache.get(cacheKey);
     }
 
     const processingPromise = runCanvasTask(async () => {
-        // Step 1: Pre-warm / reuse decoded ImageBitmap (0ms subsequent draw lag)
-        let bitmap = (fileObj && fileObj._cachedBitmap) ? fileObj._cachedBitmap : null;
-        if (!bitmap && typeof createImageBitmap === 'function') {
+        let sourceBlob = null;
+        if (fileObj) {
+            sourceBlob = await getCurrentBlob(fileObj);
+        } else if (typeof sourceData === 'string') {
             try {
-                let blob = null;
-                if (fileObj && fileObj.file && (fileObj.previewUrl === fileObj.originalPreviewUrl)) {
-                    blob = fileObj.file;
-                } else if (typeof sourceData === 'string') {
-                    const response = await fetch(sourceData);
-                    blob = await response.blob();
-                } else {
-                    blob = sourceData;
-                }
-                bitmap = await createImageBitmap(blob);
-                if (fileObj) {
-                    fileObj._cachedBitmap = bitmap;
+                const response = await fetch(sourceData);
+                sourceBlob = await response.blob();
+            } catch (_) { }
+        } else if (sourceData instanceof Blob) {
+            sourceBlob = sourceData;
+        }
+
+        // Step 1: Pre-warm / reuse decoded ImageBitmap (0ms subsequent draw lag)
+        const hadCachedBitmap = Boolean(fileObj && fileObj._cachedBitmap);
+        let bitmap = hadCachedBitmap ? fileObj._cachedBitmap : null;
+        let createdTempBitmap = false;
+        if (!bitmap && sourceBlob && typeof createImageBitmap === 'function') {
+            try {
+                bitmap = await createImageBitmap(sourceBlob);
+                createdTempBitmap = true;
+                if (fileObj && !(onlyByteSize && isMobileDevice())) {
+                    setCachedBitmap(fileObj, bitmap);
+                    createdTempBitmap = false;
                 }
             } catch (_) { }
         }
@@ -2990,149 +3385,89 @@ async function processQualityRatio(sourceData, mimeType, quality, knownByteSize 
         const width = bitmap ? bitmap.width : (fileObj ? fileObj.width : 0);
         const height = bitmap ? bitmap.height : (fileObj ? fileObj.height : 0);
 
-        // Primary Method: Fast Shared DOM Canvas + toBlob with willReadFrequently (Low CPU, 0% GPU spike, exact user snippet method)
-        if (bitmap && width && height) {
-            try {
-                const { canvas, ctx } = getSharedDomCanvas(width, height);
-                ctx.fillStyle = '#FFFFFF';
-                ctx.fillRect(0, 0, width, height);
-                ctx.drawImage(bitmap, 0, 0);
+        try {
+            // Primary Method: Fast Shared DOM Canvas + toBlob with willReadFrequently (Low CPU, 0% GPU spike)
+            if (bitmap && width && height) {
+                try {
+                    const { canvas, ctx } = getSharedDomCanvas(width, height);
+                    ctx.fillStyle = '#FFFFFF';
+                    ctx.fillRect(0, 0, width, height);
+                    ctx.drawImage(bitmap, 0, 0);
 
-                const jpegBlob = await new Promise((resolve, reject) => {
-                    canvas.toBlob(blob => {
-                        if (blob) resolve(blob);
-                        else reject(new Error('Canvas toBlob failed'));
-                    }, 'image/jpeg', quality / 100);
-                });
-
-                scheduleSharedDomCanvasCleanup();
-
-                let _dataUrl = null;
-                let _uint8Array = null;
-
-                const getDataUrl = async () => {
-                    if (!_dataUrl) {
-                        _dataUrl = await new Promise((resolve, reject) => {
-                            const reader = new FileReader();
-                            reader.onload = () => resolve(reader.result);
-                            reader.onerror = reject;
-                            reader.readAsDataURL(jpegBlob);
-                        });
-                    }
-                    return _dataUrl;
-                };
-
-                const getUint8Array = async () => {
-                    if (!_uint8Array) {
-                        _uint8Array = new Uint8Array(await jpegBlob.arrayBuffer());
-                    }
-                    return _uint8Array;
-                };
-
-                let _blobUrl = null;
-                return {
-                    get url() {
-                        if (!_blobUrl) _blobUrl = URL.createObjectURL(jpegBlob);
-                        return _blobUrl;
-                    },
-                    blob: jpegBlob,
-                    format: 'JPEG',
-                    byteSize: jpegBlob.size,
-                    getDataUrl,
-                    getUint8Array
-                };
-            } catch (_) { }
-        }
-
-        // Secondary Method: OffscreenCanvas convertToBlob (fallback when DOM canvas is unavailable)
-        if (bitmap && typeof OffscreenCanvas !== 'undefined') {
-            try {
-                const { canvas, ctx } = getSharedOffscreenCanvas(width, height);
-                ctx.fillStyle = '#FFFFFF';
-                ctx.fillRect(0, 0, width, height);
-                ctx.drawImage(bitmap, 0, 0);
-
-                const jpegBlob = await canvas.convertToBlob({
-                    type: 'image/jpeg',
-                    quality: quality / 100
-                });
-
-                scheduleSharedCanvasCleanup();
-
-                let _dataUrl = null;
-                let _uint8Array = null;
-
-                const getDataUrl = async () => {
-                    if (!_dataUrl) {
-                        _dataUrl = await new Promise((resolve, reject) => {
-                            const reader = new FileReader();
-                            reader.onload = () => resolve(reader.result);
-                            reader.onerror = reject;
-                            reader.readAsDataURL(jpegBlob);
-                        });
-                    }
-                    return _dataUrl;
-                };
-
-                const getUint8Array = async () => {
-                    if (!_uint8Array) {
-                        _uint8Array = new Uint8Array(await jpegBlob.arrayBuffer());
-                    }
-                    return _uint8Array;
-                };
-
-                let _blobUrl = null;
-                return {
-                    get url() {
-                        if (!_blobUrl) _blobUrl = URL.createObjectURL(jpegBlob);
-                        return _blobUrl;
-                    },
-                    blob: jpegBlob,
-                    format: 'JPEG',
-                    byteSize: jpegBlob.size,
-                    getDataUrl,
-                    getUint8Array
-                };
-            } catch (_) { }
-        }
-
-        // Ultimate fallback (standard Image element with toBlob)
-        return new Promise((resolve, reject) => {
-            const img = new Image();
-            img.onload = function () {
-                const { canvas, ctx } = getSharedDomCanvas(img.naturalWidth || img.width, img.naturalHeight || img.height);
-                ctx.fillStyle = '#FFFFFF';
-                ctx.fillRect(0, 0, canvas.width, canvas.height);
-                ctx.drawImage(img, 0, 0);
-                canvas.toBlob(blob => {
-                    if (!blob) {
-                        const compressedUrl = canvas.toDataURL('image/jpeg', quality / 100);
-                        const headerIdx = compressedUrl.indexOf(',');
-                        const dataLength = headerIdx !== -1 ? compressedUrl.length - headerIdx - 1 : compressedUrl.length;
-                        resolve({
-                            url: compressedUrl,
-                            format: 'JPEG',
-                            byteSize: Math.round(dataLength * 0.75)
-                        });
-                        return;
-                    }
-                    scheduleSharedDomCanvasCleanup();
-                    resolve({
-                        get url() { return URL.createObjectURL(blob); },
-                        blob: blob,
-                        format: 'JPEG',
-                        byteSize: blob.size
+                    const jpegBlob = await new Promise((resolve, reject) => {
+                        canvas.toBlob(blob => {
+                            if (blob) resolve(blob);
+                            else reject(new Error('Canvas toBlob failed'));
+                        }, 'image/jpeg', quality / 100);
                     });
-                }, 'image/jpeg', quality / 100);
+
+                    scheduleSharedDomCanvasCleanup();
+                    return buildQualityResult(jpegBlob);
+                } catch (_) { }
+            }
+
+            // Secondary Method: OffscreenCanvas convertToBlob (fallback when DOM canvas is unavailable)
+            if (bitmap && typeof OffscreenCanvas !== 'undefined') {
+                try {
+                    const { canvas, ctx } = getSharedOffscreenCanvas(width, height);
+                    ctx.fillStyle = '#FFFFFF';
+                    ctx.fillRect(0, 0, width, height);
+                    ctx.drawImage(bitmap, 0, 0);
+
+                    const jpegBlob = await canvas.convertToBlob({
+                        type: 'image/jpeg',
+                        quality: quality / 100
+                    });
+
+                    scheduleSharedCanvasCleanup();
+                    return buildQualityResult(jpegBlob);
+                } catch (_) { }
+            }
+
+            // Ultimate fallback (standard Image element with toBlob)
+            const img = sourceBlob
+                ? await loadImageElementFromBlob(sourceBlob)
+                : await new Promise((resolve, reject) => {
+                    const el = new Image();
+                    el.onload = () => resolve(el);
+                    el.onerror = reject;
+                    el.src = sourceData;
+                });
+
+            const { canvas, ctx } = getSharedDomCanvas(img.naturalWidth || img.width, img.naturalHeight || img.height);
+            ctx.fillStyle = '#FFFFFF';
+            ctx.fillRect(0, 0, canvas.width, canvas.height);
+            ctx.drawImage(img, 0, 0);
+            const fallbackBlob = await new Promise(resolve => {
+                canvas.toBlob(resolve, 'image/jpeg', quality / 100);
+            });
+            scheduleSharedDomCanvasCleanup();
+            if (fallbackBlob) {
+                return buildQualityResult(fallbackBlob);
+            }
+            const compressedUrl = canvas.toDataURL('image/jpeg', quality / 100);
+            const headerIdx = compressedUrl.indexOf(',');
+            const dataLength = headerIdx !== -1 ? compressedUrl.length - headerIdx - 1 : compressedUrl.length;
+            return {
+                url: compressedUrl,
+                format: 'JPEG',
+                byteSize: Math.round(dataLength * 0.75)
             };
-            img.onerror = reject;
-            img.src = sourceData;
-        });
+        } finally {
+            if (createdTempBitmap && bitmap) {
+                try { bitmap.close(); } catch (_) { }
+            }
+        }
     });
 
-    qualityCache.set(cacheKey, processingPromise);
-    if (qualityCache.size > 8) {
-        qualityCache.delete(qualityCache.keys().next().value);
+    if (qualityCache) {
+        qualityCache.set(cacheKey, processingPromise);
+        if (qualityCache.size > 4) {
+            const oldestKey = qualityCache.keys().next().value;
+            const oldestVal = qualityCache.get(oldestKey);
+            qualityCache.delete(oldestKey);
+            Promise.resolve(oldestVal).then(r => { if (r && r.revoke) r.revoke(); }).catch(() => { });
+        }
     }
     return processingPromise;
 }
@@ -3286,7 +3621,7 @@ async function calculateSingleImagePdfSize(fileObj, index, generation) {
     if (!fileObj || generation !== imageEstimateGeneration) return;
     const quality = fileObj.quality || 100;
     const processedImage = await processQualityRatio(
-        fileObj.previewUrl || fileObj.dataUrl,
+        null,
         fileObj.type,
         quality,
         fileObj.currentBytes || fileObj.originalBytes,
@@ -3441,11 +3776,26 @@ let editPreviewFrame = null;
 let editPreviewGeneration = 0;
 let editPreviewTimer = null;
 let editPreviewObjectUrl = null;
+let _editSessionSource = { key: null, canvas: null, natW: 0, natH: 0 };
+
+function clearEditSessionSource() {
+    if (_editSessionSource.canvas) {
+        _editSessionSource.canvas.width = 0;
+        _editSessionSource.canvas.height = 0;
+    }
+    _editSessionSource = { key: null, canvas: null, natW: 0, natH: 0 };
+}
+
+function getEditFilterCss() {
+    const f = editState.filters;
+    return `brightness(${f.brightness}%) contrast(${f.contrast}%) grayscale(${f.grayscale}%) sepia(${f.sepia}%)`;
+}
 
 function openEditInterface(index) {
     const fileObj = STATE.files[index];
     if (!fileObj) return;
 
+    clearEditSessionSource();
     editState.index = index;
     editState.aspectRatio = 'free';
     editState.perspectiveMode = false;
@@ -3490,6 +3840,10 @@ function openEditInterface(index) {
         DOM.cropWorkspace.style.height = '';
     }
     if (DOM.resizerFitOverlay) DOM.resizerFitOverlay.style.display = 'none';
+    if (DOM.cropSourceImage) {
+        DOM.cropSourceImage.style.filter = getEditFilterCss();
+        DOM.cropSourceImage.removeAttribute('src');
+    }
 
     DOM.cropAspectRatio.value = 'free';
     DOM.overridePageSize.value = editState.pageSizeOverride;
@@ -3613,8 +3967,8 @@ function getEditBaseDimensions() {
     const fileObj = STATE.files[editState.index];
     if (!fileObj) return { baseW: 1, baseH: 1 };
 
-    const natW = fileObj._naturalWidth || fileObj.width || 1;
-    const natH = fileObj._naturalHeight || fileObj.height || 1;
+    const natW = fileObj._naturalWidth || fileObj.originalWidth || fileObj.width || 1;
+    const natH = fileObj._naturalHeight || fileObj.originalHeight || fileObj.height || 1;
     const isQuarterTurn = editState.rotation % 180 !== 0;
     const rotW = isQuarterTurn ? natH : natW;
     const rotH = isQuarterTurn ? natW : natH;
@@ -3813,7 +4167,7 @@ function syncFlipButtonsUI() {
     }
 }
 
-function bakeTransformedImage(img, scale = 1) {
+function bakeTransformedImage(img, scale = 1, applyCssFilter = true) {
     const isQuarterTurn = editState.rotation % 180 !== 0;
     const baseW = isQuarterTurn ? img.height : img.width;
     const baseH = isQuarterTurn ? img.width : img.height;
@@ -3823,8 +4177,10 @@ function bakeTransformedImage(img, scale = 1) {
     const canvas = document.createElement('canvas');
     canvas.width = cw;
     canvas.height = ch;
-    const ctx = canvas.getContext('2d', { willReadFrequently: true });
-    ctx.filter = `brightness(${editState.filters.brightness}%) contrast(${editState.filters.contrast}%) grayscale(${editState.filters.grayscale}%) sepia(${editState.filters.sepia}%)`;
+    const ctx = canvas.getContext('2d', { willReadFrequently: true }) || canvas.getContext('2d');
+    if (applyCssFilter) {
+        ctx.filter = getEditFilterCss();
+    }
     ctx.translate(cw / 2, ch / 2);
     ctx.scale(editState.flipH ? -1 : 1, editState.flipV ? -1 : 1);
     ctx.rotate(editState.rotation * Math.PI / 180);
@@ -3904,45 +4260,74 @@ function updateEditPreview(resetCropBox = false) {
     const generation = ++editPreviewGeneration;
     editPreviewFrame = requestAnimationFrame(() => {
         editPreviewFrame = null;
-        editPreviewTimer = setTimeout(() => {
+        editPreviewTimer = setTimeout(async () => {
             editPreviewTimer = null;
-            const img = new Image();
-            img.onload = function () {
-                if (generation !== editPreviewGeneration) return;
+            let previewCanvas = null;
+            try {
+                const currentFile = STATE.files[editState.index];
+                if (!currentFile || generation !== editPreviewGeneration) return;
 
-                const fileObj = STATE.files[editState.index];
-                if (fileObj) {
-                    fileObj._naturalWidth = img.width;
-                    fileObj._naturalHeight = img.height;
+                const sessionKey = String(currentFile.id);
+                if (_editSessionSource.key !== sessionKey || !_editSessionSource.canvas) {
+                    const srcBlob = await getOriginalBlob(currentFile);
+                    if (!srcBlob || generation !== editPreviewGeneration) return;
+                    const srcImg = await loadImageElementFromBlob(srcBlob);
+                    if (generation !== editPreviewGeneration) return;
+
+                    const natW = srcImg.naturalWidth || srcImg.width;
+                    const natH = srcImg.naturalHeight || srcImg.height;
+                    currentFile._naturalWidth = natW;
+                    currentFile._naturalHeight = natH;
+
+                    const previewScale = Math.min(1, 1600 / Math.max(natW, natH));
+                    const srcW = Math.max(1, Math.round(natW * previewScale));
+                    const srcH = Math.max(1, Math.round(natH * previewScale));
+                    const sessionCanvas = document.createElement('canvas');
+                    sessionCanvas.width = srcW;
+                    sessionCanvas.height = srcH;
+                    const sCtx = sessionCanvas.getContext('2d', { willReadFrequently: true }) || sessionCanvas.getContext('2d');
+                    sCtx.drawImage(srcImg, 0, 0, srcW, srcH);
+
+                    clearEditSessionSource();
+                    _editSessionSource = { key: sessionKey, canvas: sessionCanvas, natW, natH };
                 }
-                const isQuarterTurn = editState.rotation % 180 !== 0;
-                const rotW = isQuarterTurn ? img.height : img.width;
-                const rotH = isQuarterTurn ? img.width : img.height;
-                const previewScale = Math.min(1, 1600 / Math.max(rotW, rotH));
-                const canvas = bakeTransformedImage(img, previewScale);
 
-                canvas.toBlob((blob) => {
-                    if (!blob || generation !== editPreviewGeneration) {
-                        canvas.width = 0;
-                        canvas.height = 0;
-                        return;
-                    }
-                    const previewUrl = URL.createObjectURL(blob);
-                    if (editPreviewObjectUrl) URL.revokeObjectURL(editPreviewObjectUrl);
-                    editPreviewObjectUrl = previewUrl;
-                    editState.tempDataUrl = previewUrl;
-                    canvas.width = 0;
-                    canvas.height = 0;
+                if (generation !== editPreviewGeneration || !_editSessionSource.canvas) return;
+                previewCanvas = bakeTransformedImage(_editSessionSource.canvas, 1, false);
+                const previewMime = currentFile.type === 'image/png' ? 'image/png' : 'image/jpeg';
+                const blob = await new Promise((resolve) => {
+                    previewCanvas.toBlob(resolve, previewMime, previewMime === 'image/jpeg' ? 0.88 : undefined);
+                });
+                if (!blob || generation !== editPreviewGeneration) return;
 
+                const previewUrl = URL.createObjectURL(blob);
+                if (editPreviewObjectUrl) URL.revokeObjectURL(editPreviewObjectUrl);
+                editPreviewObjectUrl = previewUrl;
+                editState.tempDataUrl = previewUrl;
+
+                if (DOM.cropSourceImage) {
+                    DOM.cropSourceImage.style.filter = getEditFilterCss();
                     DOM.cropSourceImage.onload = () => {
                         if (!resetCropBox) return;
                         setTimeout(() => syncCropWorkspaceBounds(false), 50);
                     };
+                    DOM.cropSourceImage.onerror = () => {
+                        showToast('Failed to render edit preview.', { type: 'error' });
+                    };
                     DOM.cropSourceImage.src = previewUrl;
-                }, fileObj.type === 'image/png' ? 'image/png' : 'image/jpeg', 0.88);
-            };
-            img.src = fileObj.originalPreviewUrl || fileObj.originalDataUrl;
-        }, 50);
+                }
+            } catch (err) {
+                console.error('Edit preview load failed:', err);
+                if (generation === editPreviewGeneration) {
+                    showToast('Could not load image for editing.', { type: 'error' });
+                }
+            } finally {
+                if (previewCanvas) {
+                    previewCanvas.width = 0;
+                    previewCanvas.height = 0;
+                }
+            }
+        }, 30);
     });
 }
 
@@ -4039,8 +4424,7 @@ function initEditEvents() {
         });
     }
 
-    let filterPreviewTimer = null;
-    const applyFilters = (resetCrop = false) => {
+    const applyFilters = () => {
         editState.filters.brightness = parseInt(DOM.filterBrightness.value);
         editState.filters.contrast = parseInt(DOM.filterContrast.value);
         editState.filters.grayscale = parseInt(DOM.filterGrayscale.value);
@@ -4050,14 +4434,8 @@ function initEditEvents() {
 
         // GPU Real-Time hardware acceleration: apply CSS filter directly for instant 60 FPS slider response
         if (DOM.cropSourceImage) {
-            DOM.cropSourceImage.style.filter = `brightness(${editState.filters.brightness}%) contrast(${editState.filters.contrast}%) grayscale(${editState.filters.grayscale}%) sepia(${editState.filters.sepia}%)`;
+            DOM.cropSourceImage.style.filter = getEditFilterCss();
         }
-
-        if (filterPreviewTimer !== null) clearTimeout(filterPreviewTimer);
-        filterPreviewTimer = setTimeout(() => {
-            filterPreviewTimer = null;
-            updateEditPreview(resetCrop);
-        }, 200);
     };
 
     const setFilterSliders = (values) => {
@@ -4065,7 +4443,7 @@ function initEditEvents() {
         DOM.filterContrast.value = values.contrast;
         DOM.filterGrayscale.value = values.grayscale;
         DOM.filterSepia.value = values.sepia;
-        applyFilters(false);
+        applyFilters();
     };
 
     document.querySelectorAll('.filter-preset-btn').forEach(btn => {
@@ -4552,6 +4930,13 @@ function closeEditInterface() {
         URL.revokeObjectURL(editPreviewObjectUrl);
         editPreviewObjectUrl = null;
     }
+    clearEditSessionSource();
+    if (DOM.cropSourceImage) {
+        DOM.cropSourceImage.onload = null;
+        DOM.cropSourceImage.onerror = null;
+        DOM.cropSourceImage.style.filter = '';
+        DOM.cropSourceImage.removeAttribute('src');
+    }
     DOM.editModal.style.display = 'none';
     DOM.editModal.classList.remove('fullscreen-mode', 'controls-open', 'is-crop-tab', 'is-stretch-preview');
     if (DOM.resizerFitOverlay) DOM.resizerFitOverlay.style.display = 'none';
@@ -4565,7 +4950,7 @@ function closeEditInterface() {
         const icon = DOM.toggleFullScreenEdit.querySelector('i');
         if (icon) {
             icon.setAttribute('data-lucide', 'maximize');
-            if (typeof lucide !== 'undefined') lucide.createIcons();
+            if (typeof lucide !== 'undefined') lucide.createIcons({ nodes: [DOM.toggleFullScreenEdit] });
         }
     }
     document.body.style.overflow = '';
@@ -4623,8 +5008,8 @@ function applyPerspectiveWarp(srcImg, pts, scaleX, scaleY) {
     const wBot = Math.hypot(scaledPts[2].x - scaledPts[3].x, scaledPts[2].y - scaledPts[3].y);
     const hLeft = Math.hypot(scaledPts[3].x - scaledPts[0].x, scaledPts[3].y - scaledPts[0].y);
     const hRight = Math.hypot(scaledPts[2].x - scaledPts[1].x, scaledPts[2].y - scaledPts[1].y);
-    const outW = Math.round((wTop + wBot) / 2);
-    const outH = Math.round((hLeft + hRight) / 2);
+    const outW = Math.max(1, Math.round((wTop + wBot) / 2));
+    const outH = Math.max(1, Math.round((hLeft + hRight) / 2));
 
     const srcCanvas = document.createElement('canvas');
     srcCanvas.width = srcImg.width;
@@ -4632,6 +5017,10 @@ function applyPerspectiveWarp(srcImg, pts, scaleX, scaleY) {
     const srcCtx = srcCanvas.getContext('2d', { willReadFrequently: true });
     srcCtx.drawImage(srcImg, 0, 0);
     const srcData = srcCtx.getImageData(0, 0, srcImg.width, srcImg.height).data;
+    const srcW = srcImg.width;
+    const srcH = srcImg.height;
+    srcCanvas.width = 0;
+    srcCanvas.height = 0;
 
     const outCanvas = document.createElement('canvas');
     outCanvas.width = outW;
@@ -4642,8 +5031,6 @@ function applyPerspectiveWarp(srcImg, pts, scaleX, scaleY) {
 
     const H = getPerspectiveTransform(scaledPts);
 
-    const srcW = srcImg.width;
-    const srcH = srcImg.height;
     for (let r = 0; r < outH; r++) {
         const v = r / outH;
         for (let c = 0; c < outW; c++) {
@@ -4678,7 +5065,6 @@ async function applyImageEdits() {
     const fileObj = STATE.files[index];
     if (!fileObj) return;
 
-    fileObj.editCount = (fileObj.editCount || 0) + 1;
     if (DOM.btnApplyEdit) {
         DOM.btnApplyEdit.disabled = true;
         DOM.btnApplyEdit.classList.add('is-processing');
@@ -4686,15 +5072,42 @@ async function applyImageEdits() {
 
     await new Promise(resolve => requestAnimationFrame(resolve));
 
-    try {
-        const img = await new Promise((resolve, reject) => {
-            const source = new Image();
-            source.onload = () => resolve(source);
-            source.onerror = () => reject(new Error('Could not load image for editing'));
-            source.src = fileObj.originalPreviewUrl || fileObj.originalDataUrl;
-        });
+    let bakedCanvas = null;
+    let finalCanvas = null;
 
-        const bakedCanvas = bakeTransformedImage(img, 1);
+    try {
+        const cf = editState.cropFractions || { left: 0, top: 0, width: 1, height: 1 };
+        const hasCrop = cf.left > 0.001 || cf.top > 0.001 || cf.width < 0.999 || cf.height < 0.999;
+        const hasFilters = editState.filters.brightness !== 100 ||
+            editState.filters.contrast !== 100 ||
+            editState.filters.grayscale !== 0 ||
+            editState.filters.sepia !== 0;
+        const hasPixelTransforms = Boolean(
+            editState.perspectiveMode ||
+            hasCrop ||
+            (editState.rotation % 360 !== 0) ||
+            editState.flipH ||
+            editState.flipV ||
+            hasFilters ||
+            (editState.resize && editState.resize.dirty)
+        );
+
+        if (!fileObj.isEdited && !hasPixelTransforms) {
+            fileObj.pageSizeOverride = editState.pageSizeOverride;
+            fileObj.marginOverride = editState.marginOverride;
+            fileObj.sizeFingerprint = null;
+            STATE.compiledCache = null;
+            closeEditInterface();
+            updateUIState();
+            recalculateEstimatedPDFSize(index);
+            return;
+        }
+
+        const srcBlob = await getOriginalBlob(fileObj);
+        if (!srcBlob) throw new Error('Source image could not be loaded for editing');
+        const img = await loadImageElementFromBlob(srcBlob);
+
+        bakedCanvas = bakeTransformedImage(img, 1, true);
         const bakedW = bakedCanvas.width;
         const bakedH = bakedCanvas.height;
 
@@ -4707,7 +5120,6 @@ async function applyImageEdits() {
         const displayedH = DOM.cropSourceImage.clientHeight || bakedH;
         const scaleX = bakedW / displayedW;
         const scaleY = bakedH / displayedH;
-        let finalCanvas;
 
         if (editState.perspectiveMode) {
             const pts = editState.perspectiveFractions
@@ -4715,7 +5127,6 @@ async function applyImageEdits() {
                 : editState.perspectivePoints;
             finalCanvas = applyPerspectiveWarp(bakedCanvas, pts, scaleX, scaleY);
         } else {
-            const cf = editState.cropFractions || { left: 0, top: 0, width: 1, height: 1 };
             const cropX = Math.max(0, Math.round(cf.left * bakedW));
             const cropY = Math.max(0, Math.round(cf.top * bakedH));
             const finalW = Math.max(1, Math.min(bakedW - cropX, Math.round(cf.width * bakedW)));
@@ -4728,6 +5139,10 @@ async function applyImageEdits() {
                 bakedCanvas, cropX, cropY, finalW, finalH, 0, 0, finalW, finalH
             );
         }
+
+        bakedCanvas.width = 0;
+        bakedCanvas.height = 0;
+        bakedCanvas = null;
 
         if (editState.resize && editState.resize.dirty) {
             const { targetW, targetH } = getComputedResizeTarget(finalCanvas.width, finalCanvas.height);
@@ -4756,50 +5171,48 @@ async function applyImageEdits() {
 
         const finalW = finalCanvas.width;
         const finalH = finalCanvas.height;
-        const outputType = fileObj.type === 'image/png' ? 'image/png' : 'image/jpeg';
+        const baseMime = fileObj.originalType || fileObj.type;
+        const outputType = baseMime === 'image/png' ? 'image/png' : 'image/jpeg';
         const outputBlob = await new Promise(resolve => {
             finalCanvas.toBlob(resolve, outputType, outputType === 'image/jpeg' ? 0.98 : undefined);
         });
         if (!outputBlob) throw new Error('Could not encode edited image');
 
-        const croppedDataUrl = await new Promise((resolve, reject) => {
-            const reader = new FileReader();
-            reader.onload = () => resolve(reader.result);
-            reader.onerror = reject;
-            reader.readAsDataURL(outputBlob);
-        });
-
-        bakedCanvas.width = 0;
-        bakedCanvas.height = 0;
         finalCanvas.width = 0;
         finalCanvas.height = 0;
+        finalCanvas = null;
 
-        // 1. Invalidate old cached quality results for this edited image
+        // 1. Invalidate old cached quality results and bitmaps
         if (fileObj._cachedBitmap) {
             try { fileObj._cachedBitmap.close(); } catch (_) { }
             fileObj._cachedBitmap = null;
         }
-        if (fileObj.previewUrl) qualityRatioCache.delete(fileObj.previewUrl);
-        if (fileObj.dataUrl) qualityRatioCache.delete(fileObj.dataUrl);
+        clearQualityCacheForFile(fileObj);
 
-        // 2. Revoke previous temporary blob URL
-        if (fileObj.previewUrl && fileObj.previewUrl.startsWith('blob:') && fileObj.previewUrl !== fileObj.originalPreviewUrl) {
-            URL.revokeObjectURL(fileObj.previewUrl);
-        }
-        if (fileObj.thumbUrl && fileObj.thumbUrl.startsWith('blob:') && fileObj.thumbUrl !== fileObj.originalPreviewUrl) {
+        // 2. Store edited output in BlobVault (zero Base64 heap duplication)
+        const editedFile = new File([outputBlob], fileObj.name, { type: outputType });
+        await setEditedBlob(fileObj, editedFile);
+
+        const nextThumb = await createMicroThumbnail(outputBlob, 160);
+        if (fileObj.thumbUrl && fileObj.thumbUrl.startsWith('blob:')) {
             URL.revokeObjectURL(fileObj.thumbUrl);
         }
+        if (fileObj.previewUrl && fileObj.previewUrl.startsWith('blob:') && fileObj.previewUrl !== fileObj.originalPreviewUrl) {
+            URL.revokeObjectURL(fileObj.previewUrl);
+            fileObj.previewUrl = null;
+        }
 
-        // 3. Assign new edited blob and URLs
+        // 3. Assign updated metadata
         fileObj.isEdited = true;
-        fileObj.file = new File([outputBlob], fileObj.name, { type: outputType });
-        fileObj.dataUrl = croppedDataUrl;
-        fileObj.previewUrl = URL.createObjectURL(outputBlob);
-        fileObj.thumbUrl = await createMicroThumbnail(outputBlob) || fileObj.previewUrl;
+        fileObj.editCount = (fileObj.editCount || 0) + 1;
+        fileObj.type = outputType;
+        fileObj.thumbUrl = nextThumb || URL.createObjectURL(outputBlob);
         fileObj.currentBytes = outputBlob.size;
         fileObj.width = finalW;
         fileObj.height = finalH;
         fileObj.sizeText = formatFileSize(outputBlob.size);
+        fileObj.exactPdfSize = null;
+        fileObj.sizeFingerprint = null;
         fileObj.rotation = editState.rotation;
         fileObj.flipH = editState.flipH;
         fileObj.flipV = editState.flipV;
@@ -4811,11 +5224,23 @@ async function applyImageEdits() {
         } else {
             delete fileObj.resize;
         }
+        STATE.compiledCache = null;
 
         closeEditInterface();
         updateUIState();
         recalculateEstimatedPDFSize(index);
+    } catch (err) {
+        console.error('Apply edits failed:', err);
+        showToast('Could not save edits for this image.', { type: 'error' });
     } finally {
+        if (bakedCanvas) {
+            bakedCanvas.width = 0;
+            bakedCanvas.height = 0;
+        }
+        if (finalCanvas) {
+            finalCanvas.width = 0;
+            finalCanvas.height = 0;
+        }
         if (DOM.btnApplyEdit) {
             DOM.btnApplyEdit.disabled = false;
             DOM.btnApplyEdit.classList.remove('is-processing');
@@ -4823,34 +5248,47 @@ async function applyImageEdits() {
     }
 }
 
-function resetEdits(index) {
+async function resetEdits(index) {
     const fileObj = STATE.files[index];
     if (!fileObj) return;
 
-    const img = new Image();
-    img.onload = async function () {
+    try {
         if (fileObj._cachedBitmap) {
             try { fileObj._cachedBitmap.close(); } catch (_) { }
             fileObj._cachedBitmap = null;
         }
+        clearQualityCacheForFile(fileObj);
+        await clearEditedBlob(fileObj);
+
         if (fileObj.previewUrl && fileObj.previewUrl.startsWith('blob:') && fileObj.previewUrl !== fileObj.originalPreviewUrl) {
             URL.revokeObjectURL(fileObj.previewUrl);
+            fileObj.previewUrl = null;
         }
         if (fileObj.thumbUrl && fileObj.thumbUrl.startsWith('blob:') && fileObj.thumbUrl !== fileObj.originalPreviewUrl) {
             URL.revokeObjectURL(fileObj.thumbUrl);
+            fileObj.thumbUrl = null;
         }
 
         fileObj.isEdited = false;
         fileObj.editCount = 0;
-        if (fileObj.originalFile) {
-            fileObj.file = fileObj.originalFile;
-        }
-        fileObj.dataUrl = fileObj.originalDataUrl;
-        fileObj.previewUrl = fileObj.originalPreviewUrl || fileObj.originalDataUrl;
-        fileObj.thumbUrl = fileObj.file ? (await createMicroThumbnail(fileObj.file) || fileObj.previewUrl) : fileObj.previewUrl;
+        fileObj.type = fileObj.originalType || fileObj.type;
         fileObj.currentBytes = fileObj.originalBytes;
-        fileObj.width = img.width;
-        fileObj.height = img.height;
+        fileObj.width = fileObj.originalWidth || fileObj.width;
+        fileObj.height = fileObj.originalHeight || fileObj.height;
+
+        const origBlob = await getOriginalBlob(fileObj);
+        if (origBlob) {
+            if (!fileObj.originalWidth || !fileObj.originalHeight) {
+                const dims = await getFastImageDimensions(origBlob);
+                if (dims) {
+                    fileObj.originalWidth = dims.width;
+                    fileObj.originalHeight = dims.height;
+                    fileObj.width = dims.width;
+                    fileObj.height = dims.height;
+                }
+            }
+            fileObj.thumbUrl = (await createMicroThumbnail(origBlob, 160)) || URL.createObjectURL(origBlob);
+        }
 
         delete fileObj.rotation;
         delete fileObj.flipH;
@@ -4860,12 +5298,17 @@ function resetEdits(index) {
         delete fileObj.marginOverride;
         delete fileObj.resize;
 
+        fileObj.exactPdfSize = null;
+        fileObj.sizeFingerprint = null;
         fileObj.sizeText = formatFileSize(fileObj.originalBytes);
+        STATE.compiledCache = null;
 
         updateUIState();
         recalculateEstimatedPDFSize(index);
-    };
-    img.src = fileObj.originalPreviewUrl || fileObj.originalDataUrl;
+    } catch (err) {
+        console.error('Failed to reset edits:', err);
+        showToast('Could not restore original image.', { type: 'error' });
+    }
 }
 
 // Per-card "Save PDF" button: uses cache directly
@@ -4876,13 +5319,13 @@ async function downloadSinglePDF(index) {
     const btn = document.querySelector(`.image-item-node[data-index="${index}"] .btn-save-pdf-node`);
     if (btn) btn.innerHTML = '<i data-lucide="loader" class="spin"></i> Saving...';
     if (typeof lucide !== 'undefined') {
-        lucide.createIcons();
+        lucide.createIcons({ nodes: btn ? [btn] : undefined });
     }
 
     try {
         const quality = fileObj.quality || 100;
         const processedResult = await processQualityRatio(
-            fileObj.previewUrl || fileObj.dataUrl,
+            null,
             fileObj.type,
             quality,
             fileObj.currentBytes || fileObj.originalBytes,

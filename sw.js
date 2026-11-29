@@ -1,11 +1,12 @@
-const CACHE_NAME = 'pictopdf-v20';
+const CACHE_NAME = 'pictopdf-v22';
 const ASSETS_TO_CACHE = [
   './',
   './index.html',
   './css/styles.css?v=86',
-  './js/app.js?v=85',
-  './js/modules/state.js?v=85',
-  './js/modules/theme.js?v=85',
+  './js/app.js?v=87',
+  './js/modules/state.js?v=86',
+  './js/modules/theme.js?v=86',
+  './js/modules/blobVault.js?v=86',
   './manifest.json',
   './assets/favicon.svg',
   './assets/icons/icon-192.png',
@@ -17,7 +18,7 @@ const ASSETS_TO_CACHE = [
   './lib/pdf.min.js',
   './lib/jszip.min.js',
   './lib/pdf.worker.min.js',
-  './lib/heic-worker.js?v=60'
+  './lib/heic-worker.js?v=62'
 ];
 
 self.addEventListener('install', (event) => {
@@ -41,6 +42,7 @@ self.addEventListener('activate', (event) => {
 
 self.addEventListener('fetch', (event) => {
   if (event.request.method !== 'GET') return;
+  if (!event.request.url.startsWith('http')) return;
   event.respondWith(
     caches.match(event.request).then((cachedResponse) => {
       if (cachedResponse) return cachedResponse;
