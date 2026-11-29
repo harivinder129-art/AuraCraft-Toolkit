@@ -1,7 +1,7 @@
 /**
  * theme.js - Theme initialization and light/dark theme switching
  */
-import { STATE, DOM } from './state.js';
+import { STATE, DOM } from './state.js?v=85';
 
 const THEME_STORAGE_KEY = 'pictopdf_theme';
 

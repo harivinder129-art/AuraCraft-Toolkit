@@ -44,6 +44,7 @@ export const DOM = {
     imageListCard: document.getElementById('imageListCard'),
     imageListContainer: document.getElementById('imageListContainer'),
     fileCount: document.getElementById('fileCount'),
+    btnReverseOrder: document.getElementById('btnReverseOrder'),
     btnClearAll: document.getElementById('btnClearAll'),
     pageSize: document.getElementById('pageSize'),
     orientationGroup: document.getElementById('orientationGroup'),
@@ -105,11 +106,33 @@ export const DOM = {
     phBl: document.getElementById('ph-bl'),
 
     // Edit Modal Additional Tools
+    btnResizer: document.getElementById('btnResizer'),
     tabCrop: document.getElementById('tab-crop'),
     tabFilters: document.getElementById('tab-filters'),
     tabLayout: document.getElementById('tab-layout'),
+    tabResizer: document.getElementById('tab-resizer'),
     btnRotateLeft: document.getElementById('btnRotateLeft'),
     btnRotateRight: document.getElementById('btnRotateRight'),
+    btnFlipH: document.getElementById('btnFlipH'),
+    btnFlipV: document.getElementById('btnFlipV'),
+
+    // Resizer
+    btnResizeModePx: document.getElementById('btnResizeModePx'),
+    btnResizeModePct: document.getElementById('btnResizeModePct'),
+    resizePxGroup: document.getElementById('resizePxGroup'),
+    resizePercentGroup: document.getElementById('resizePercentGroup'),
+    resizeWidth: document.getElementById('resizeWidth'),
+    resizeHeight: document.getElementById('resizeHeight'),
+    resizeLockAspect: document.getElementById('resizeLockAspect'),
+    btnResizeFit: document.getElementById('btnResizeFit'),
+    btnResizeStretch: document.getElementById('btnResizeStretch'),
+    resizerFitOverlay: document.getElementById('resizerFitOverlay'),
+    resizerFitHint: document.getElementById('resizerFitHint'),
+    resizePercentRange: document.getElementById('resizePercentRange'),
+    resizePercentInput: document.getElementById('resizePercentInput'),
+    valResizePercent: document.getElementById('valResizePercent'),
+    resizeOutputBadge: document.getElementById('resizeOutputBadge'),
+    btnResetResize: document.getElementById('btnResetResize'),
 
     // Filters
     filterBrightness: document.getElementById('filterBrightness'),

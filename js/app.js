@@ -2,8 +2,8 @@
    PicToPDF Application Script (Modular Architecture Entry Point)
    ========================================================================== */
 
-import { STATE, DOM, PAGE_PRESETS, MARGIN_SIZES } from './modules/state.js';
-import { initTheme, toggleTheme } from './modules/theme.js';
+import { STATE, DOM, PAGE_PRESETS, MARGIN_SIZES } from './modules/state.js?v=85';
+import { initTheme, toggleTheme } from './modules/theme.js?v=85';
 
 // Make jsPDF & PDF.js worker available via standard ES global or UMD
 const { jsPDF } = window.jspdf;
@@ -12,11 +12,82 @@ if (typeof pdfjsLib !== 'undefined') {
     pdfjsLib.GlobalWorkerOptions.workerSrc = 'lib/pdf.worker.min.js';
 }
 
+const PREFS_STORAGE_KEY = 'pictopdf_preferences_v1';
+
+function savePreferences() {
+    try {
+        const qualityVal = STATE.settings.batchQuality === 'custom'
+            ? String(STATE.settings.imageQuality || 100)
+            : STATE.settings.batchQuality;
+        const payload = {
+            pageSize: STATE.settings.pageSize,
+            orientation: STATE.settings.orientation,
+            margin: STATE.settings.margin,
+            imageFitting: STATE.settings.imageFitting,
+            batchQuality: qualityVal,
+            watermarkText: STATE.settings.watermarkText || ''
+        };
+        localStorage.setItem(PREFS_STORAGE_KEY, JSON.stringify(payload));
+    } catch (_) { }
+}
+
+function syncSettingsUI() {
+    if (DOM.pageSize) {
+        DOM.pageSize.value = STATE.settings.pageSize;
+        const showPageOptions = STATE.settings.pageSize !== 'original';
+        if (DOM.orientationGroup) DOM.orientationGroup.style.display = showPageOptions ? 'flex' : 'none';
+        if (DOM.imageFittingGroup) DOM.imageFittingGroup.style.display = showPageOptions ? 'flex' : 'none';
+    }
+    const imageFittingSelect = document.getElementById('imageFitting');
+    if (imageFittingSelect) imageFittingSelect.value = STATE.settings.imageFitting;
+    if (DOM.watermarkText) DOM.watermarkText.value = STATE.settings.watermarkText || '';
+    if (DOM.globalQuality) DOM.globalQuality.value = STATE.settings.batchQuality || '100';
+
+    document.querySelectorAll('.tab-selector').forEach(group => {
+        const targetVal = group.classList.contains('margin-selector')
+            ? STATE.settings.margin
+            : STATE.settings.orientation;
+        group.querySelectorAll('.tab-btn').forEach(btn => {
+            btn.classList.toggle('active', btn.getAttribute('data-value') === targetVal);
+        });
+    });
+}
+
+function loadPreferences() {
+    try {
+        const raw = localStorage.getItem(PREFS_STORAGE_KEY);
+        if (!raw) return;
+        const saved = JSON.parse(raw);
+        if (!saved || typeof saved !== 'object') return;
+        if (['original', 'a4', 'letter', 'legal', 'a3'].includes(saved.pageSize)) {
+            STATE.settings.pageSize = saved.pageSize;
+        }
+        if (['auto', 'portrait', 'landscape'].includes(saved.orientation)) {
+            STATE.settings.orientation = saved.orientation;
+        }
+        if (['none', 'thin', 'normal'].includes(saved.margin)) {
+            STATE.settings.margin = saved.margin;
+        }
+        if (['fit', 'fill', 'stretch'].includes(saved.imageFitting)) {
+            STATE.settings.imageFitting = saved.imageFitting;
+        }
+        if (['100', '85', '70', '50'].includes(String(saved.batchQuality))) {
+            STATE.settings.batchQuality = String(saved.batchQuality);
+            STATE.settings.imageQuality = parseInt(saved.batchQuality, 10);
+        }
+        if (typeof saved.watermarkText === 'string') {
+            STATE.settings.watermarkText = saved.watermarkText;
+        }
+        syncSettingsUI();
+    } catch (_) { }
+}
+
 /* ==========================================================================
    Initialize & Theme Setup
    ========================================================================== */
 document.addEventListener('DOMContentLoaded', () => {
     initTheme();
+    loadPreferences();
     initEventListeners();
     if (typeof lucide !== 'undefined') {
         lucide.createIcons();
@@ -206,6 +277,7 @@ function initEventListeners() {
         }
     });
 
+    if (DOM.btnReverseOrder) DOM.btnReverseOrder.addEventListener('click', reverseFilesOrder);
     DOM.btnClearAll.addEventListener('click', clearAllFiles);
 
     DOM.pageSize.addEventListener('change', (e) => {
@@ -219,6 +291,7 @@ function initEventListeners() {
             DOM.imageFittingGroup.style.display = 'flex';
         }
 
+        savePreferences();
         updateUIState();
     });
 
@@ -228,6 +301,7 @@ function initEventListeners() {
     if (imageFittingSelect) {
         imageFittingSelect.addEventListener('change', (e) => {
             STATE.settings.imageFitting = e.target.value;
+            savePreferences();
             updateUIState();
         });
     }
@@ -263,6 +337,7 @@ function initEventListeners() {
     if (DOM.watermarkText) {
         DOM.watermarkText.addEventListener('input', (e) => {
             STATE.settings.watermarkText = e.target.value;
+            savePreferences();
             updateUIState();
         });
     }
@@ -272,6 +347,7 @@ function initEventListeners() {
             const val = parseInt(e.target.value, 10);
             if (!isNaN(val)) {
                 applyBatchQuality(val);
+                savePreferences();
             }
         });
     }
@@ -391,6 +467,7 @@ function setupTabSelectors() {
                 } else {
                     STATE.settings.orientation = value;
                 }
+                savePreferences();
                 updateUIState();
             });
         });
@@ -1694,6 +1771,8 @@ function updateUIState() {
     const desktopCount = document.getElementById('desktopFileCount');
     if (desktopCount) desktopCount.textContent = fileCount;
 
+    if (DOM.btnReverseOrder) DOM.btnReverseOrder.disabled = !(fileCount > 1 && !STATE.compiling);
+
     const tabBtnFiles = document.getElementById('tabBtnFiles');
     const tabBtnPreview = document.getElementById('tabBtnPreview');
 
@@ -1763,7 +1842,7 @@ function renderUploadedGrid() {
         const isFirst = index === 0;
         const isLast = index === STATE.files.length - 1;
 
-        const isEdited = fileObj.dataUrl !== fileObj.originalDataUrl || fileObj.filters || fileObj.rotation || fileObj.pageSizeOverride || fileObj.marginOverride;
+        const isEdited = fileObj.dataUrl !== fileObj.originalDataUrl || fileObj.filters || fileObj.rotation || fileObj.flipH || fileObj.flipV || fileObj.pageSizeOverride || fileObj.marginOverride || (fileObj.resize && fileObj.resize.dirty);
         const sizeIsCurrent = fileObj.exactPdfSize &&
             fileObj.sizeFingerprint === getFileSizeFingerprint(fileObj);
         const individualSize = sizeIsCurrent ? fileObj.exactPdfSize : 0;
@@ -1808,7 +1887,7 @@ function renderUploadedGrid() {
                         <button type="button" class="btn btn-secondary btn-crop-node" onclick="downloadSingleImage(${index})" title="Save page as image file">
                             <i data-lucide="image"></i> Save Image
                         </button>
-                        <button type="button" class="btn btn-secondary btn-crop-node" onclick="downloadSinglePDF(${index})" title="Save page as PDF file">
+                        <button type="button" class="btn btn-secondary btn-crop-node btn-save-pdf-node" onclick="downloadSinglePDF(${index})" title="Save page as PDF file">
                             <i data-lucide="file-text"></i> Save PDF
                         </button>
                         ${isEdited ? `
@@ -1980,6 +2059,19 @@ function renderUploadedGrid() {
     if (typeof lucide !== 'undefined') {
         lucide.createIcons();
     }
+}
+
+function reverseFilesOrder() {
+    if (STATE.files.length < 2) return;
+    const activeId = STATE.files[STATE.activePageIdx]?.id;
+    STATE.files.reverse();
+    if (activeId !== undefined) {
+        const nextIdx = STATE.files.findIndex(f => f.id === activeId);
+        if (nextIdx !== -1) STATE.activePageIdx = nextIdx;
+    }
+    STATE.compiledCache = null;
+    updateUIState();
+    showToast('Reversed page order', { type: 'info' });
 }
 
 function swapFiles(idxA, idxB) {
@@ -2514,6 +2606,33 @@ async function downloadSingleImage(index) {
     }
 }
 
+function createPdfDocConfig(pageConfig) {
+    const docConfig = {
+        orientation: pageConfig.pageW > pageConfig.pageH ? 'l' : 'p',
+        unit: 'pt',
+        format: [pageConfig.pageW, pageConfig.pageH],
+        compress: true
+    };
+    if (STATE.settings.enablePassword && STATE.settings.pdfPassword) {
+        docConfig.encryption = {
+            userPermissions: ["print", "modify", "copy", "annot-forms"],
+            userPassword: STATE.settings.pdfPassword,
+            ownerPassword: STATE.settings.pdfPassword
+        };
+    }
+    return docConfig;
+}
+
+async function resolveProcessedImageSource(processedImage) {
+    if (processedImage.getUint8Array) {
+        const arr = await processedImage.getUint8Array();
+        if (arr) return arr;
+    } else if (processedImage.blob) {
+        return new Uint8Array(await processedImage.blob.arrayBuffer());
+    }
+    return processedImage.url;
+}
+
 async function compilePDFDocument(progressCallback, cancellationToken = null, forceMode = null) {
     const count = STATE.files.length;
     if (count === 0) return null;
@@ -2558,20 +2677,7 @@ async function compilePDFDocument(progressCallback, cancellationToken = null, fo
                 STATE.settings.imageFitting
             );
 
-            const docConfig = {
-                orientation: pageConfig.pageW > pageConfig.pageH ? 'l' : 'p',
-                unit: 'pt',
-                format: [pageConfig.pageW, pageConfig.pageH],
-                compress: true
-            };
-
-            if (STATE.settings.enablePassword && STATE.settings.pdfPassword) {
-                docConfig.encryption = {
-                    userPermissions: ["print", "modify", "copy", "annot-forms"],
-                    userPassword: STATE.settings.pdfPassword,
-                    ownerPassword: STATE.settings.pdfPassword
-                };
-            }
+            const docConfig = createPdfDocConfig(pageConfig);
 
             if (i === 0) {
                 doc = new jsPDF(docConfig);
@@ -2579,13 +2685,7 @@ async function compilePDFDocument(progressCallback, cancellationToken = null, fo
                 doc.addPage([pageConfig.pageW, pageConfig.pageH], pageConfig.pageW > pageConfig.pageH ? 'l' : 'p');
             }
 
-            let imageSource = processedImage.url;
-            if (processedImage.getUint8Array) {
-                const arr = await processedImage.getUint8Array();
-                if (arr) imageSource = arr;
-            } else if (processedImage.blob) {
-                imageSource = new Uint8Array(await processedImage.blob.arrayBuffer());
-            }
+            const imageSource = await resolveProcessedImageSource(processedImage);
 
             doc.addImage(
                 imageSource,
@@ -2596,8 +2696,8 @@ async function compilePDFDocument(progressCallback, cancellationToken = null, fo
                 pageConfig.imgH
             );
 
-            if (STATE.settings.watermarkText) {
-                applyWatermark(doc, pageConfig, STATE.settings.watermarkText);
+            if (STATE.settings.watermarkText && STATE.settings.watermarkText.trim()) {
+                applyWatermark(doc, pageConfig, STATE.settings.watermarkText.trim());
             }
         }
 
@@ -2637,30 +2737,8 @@ async function compilePDFDocument(progressCallback, cancellationToken = null, fo
                 STATE.settings.imageFitting
             );
 
-            const docConfig = {
-                orientation: pageConfig.pageW > pageConfig.pageH ? 'l' : 'p',
-                unit: 'pt',
-                format: [pageConfig.pageW, pageConfig.pageH],
-                compress: true
-            };
-
-            if (STATE.settings.enablePassword && STATE.settings.pdfPassword) {
-                docConfig.encryption = {
-                    userPermissions: ["print", "modify", "copy", "annot-forms"],
-                    userPassword: STATE.settings.pdfPassword,
-                    ownerPassword: STATE.settings.pdfPassword
-                };
-            }
-
-            const itemDoc = new jsPDF(docConfig);
-
-            let itemImageSource = processedImage.url;
-            if (processedImage.getUint8Array) {
-                const arr = await processedImage.getUint8Array();
-                if (arr) itemImageSource = arr;
-            } else if (processedImage.blob) {
-                itemImageSource = new Uint8Array(await processedImage.blob.arrayBuffer());
-            }
+            const itemDoc = new jsPDF(createPdfDocConfig(pageConfig));
+            const itemImageSource = await resolveProcessedImageSource(processedImage);
 
             itemDoc.addImage(
                 itemImageSource,
@@ -2671,8 +2749,8 @@ async function compilePDFDocument(progressCallback, cancellationToken = null, fo
                 pageConfig.imgH
             );
 
-            if (STATE.settings.watermarkText) {
-                applyWatermark(itemDoc, pageConfig, STATE.settings.watermarkText);
+            if (STATE.settings.watermarkText && STATE.settings.watermarkText.trim()) {
+                applyWatermark(itemDoc, pageConfig, STATE.settings.watermarkText.trim());
             }
 
             const itemBlob = itemDoc.output('blob');
@@ -2691,12 +2769,41 @@ async function compilePDFDocument(progressCallback, cancellationToken = null, fo
 }
 if (typeof window !== 'undefined') window.compilePDFDocument = compilePDFDocument;
 function applyWatermark(doc, pageConfig, text) {
-    doc.setTextColor(150, 150, 150);
-    doc.setFontSize(42);
-    doc.text(text, pageConfig.pageW / 2, pageConfig.pageH / 2, {
-        align: 'center',
-        angle: 45
-    });
+    const cleanText = (text || '').trim();
+    if (!cleanText) return;
+
+    const minDim = Math.min(pageConfig.pageW, pageConfig.pageH);
+    const maxSpan = Math.hypot(pageConfig.pageW, pageConfig.pageH) * 0.68;
+    let fontSize = Math.max(12, Math.min(220, minDim * 0.11));
+
+    const hasGState = typeof doc.GState === 'function' &&
+        typeof doc.setGState === 'function' &&
+        typeof doc.saveGraphicsState === 'function' &&
+        typeof doc.restoreGraphicsState === 'function';
+
+    if (hasGState) doc.saveGraphicsState();
+    try {
+        if (hasGState) {
+            doc.setGState(new doc.GState({ opacity: 0.36 }));
+            doc.setTextColor(128, 128, 134);
+        } else {
+            doc.setTextColor(150, 150, 150);
+        }
+        doc.setFont('helvetica', 'bold');
+        doc.setFontSize(fontSize);
+        const measuredW = typeof doc.getTextWidth === 'function' ? doc.getTextWidth(cleanText) : 0;
+        if (measuredW > maxSpan && measuredW > 0) {
+            fontSize = Math.max(10, fontSize * (maxSpan / measuredW));
+            doc.setFontSize(fontSize);
+        }
+        doc.text(cleanText, pageConfig.pageW / 2, pageConfig.pageH / 2, {
+            align: 'center',
+            baseline: 'middle',
+            angle: 45
+        });
+    } finally {
+        if (hasGState) doc.restoreGraphicsState();
+    }
 }
 
 // Built-in client-side compression
@@ -3297,9 +3404,28 @@ let editState = {
     startX: 0, startY: 0, startLeft: 0, startTop: 0, startWidth: 0, startHeight: 0,
     aspectRatio: 'free',
     rotation: 0,
+    flipH: false,
+    flipV: false,
     filters: { brightness: 100, contrast: 100, grayscale: 0, sepia: 0 },
     pageSizeOverride: 'global',
     marginOverride: 'global',
+    cropFractions: { left: 0, top: 0, width: 1, height: 1 },
+    perspectiveFractions: null,
+    resizerDragging: false,
+    resizerStartOffsetX: 0.5,
+    resizerStartOffsetY: 0.5,
+    resizerFitBounds: null,
+    resize: {
+        mode: 'px',
+        fitMode: 'fit',
+        fitOffsetX: 0.5,
+        fitOffsetY: 0.5,
+        width: 0,
+        height: 0,
+        percent: 100,
+        lockAspect: false,
+        dirty: false
+    },
     tempDataUrl: null,
     perspectiveMode: false,
     perspectiveDraggingNode: null,
@@ -3326,13 +3452,44 @@ function openEditInterface(index) {
     DOM.togglePerspective.checked = false;
 
     editState.rotation = fileObj.rotation || 0;
+    editState.flipH = Boolean(fileObj.flipH);
+    editState.flipV = Boolean(fileObj.flipV);
+    editState.cropFractions = { left: 0, top: 0, width: 1, height: 1 };
+    editState.perspectiveFractions = null;
+    editState.resizerDragging = false;
+    editState.resizerFitBounds = null;
     editState.filters = fileObj.filters ? { ...fileObj.filters } : { brightness: 100, contrast: 100, grayscale: 0, sepia: 0 };
     editState.pageSizeOverride = fileObj.pageSizeOverride || 'global';
     editState.marginOverride = fileObj.marginOverride || 'global';
+    editState.resize = fileObj.resize
+        ? {
+            fitMode: 'fit',
+            fitOffsetX: 0.5,
+            fitOffsetY: 0.5,
+            lockAspect: false,
+            ...fileObj.resize
+        }
+        : {
+            mode: 'px',
+            fitMode: 'fit',
+            fitOffsetX: 0.5,
+            fitOffsetY: 0.5,
+            width: fileObj.width || 0,
+            height: fileObj.height || 0,
+            percent: 100,
+            lockAspect: false,
+            dirty: false
+        };
 
     const editSidebar = DOM.editModal.querySelector('.edit-sidebar');
     if (editSidebar) editSidebar.classList.add('controls-open');
-    DOM.editModal.classList.add('controls-open');
+    DOM.editModal.classList.add('controls-open', 'is-crop-tab');
+    DOM.editModal.classList.remove('is-stretch-preview');
+    if (DOM.cropWorkspace) {
+        DOM.cropWorkspace.style.width = '';
+        DOM.cropWorkspace.style.height = '';
+    }
+    if (DOM.resizerFitOverlay) DOM.resizerFitOverlay.style.display = 'none';
 
     DOM.cropAspectRatio.value = 'free';
     DOM.overridePageSize.value = editState.pageSizeOverride;
@@ -3344,6 +3501,10 @@ function openEditInterface(index) {
     DOM.filterSepia.value = editState.filters.sepia;
 
     updateFilterBadges();
+    syncFilterPresetButtons();
+    syncFlipButtonsUI();
+    syncLockAspectButtonUI();
+    syncResizerUI();
 
     document.body.style.overflow = 'hidden';
     document.documentElement.style.overflow = 'hidden';
@@ -3358,11 +3519,376 @@ function openEditInterface(index) {
     updateEditPreview(true);
 }
 
+const FILTER_PRESETS = {
+    scan: { brightness: 112, contrast: 145, grayscale: 100, sepia: 0 },
+    crisp: { brightness: 106, contrast: 125, grayscale: 0, sepia: 0 },
+    warm: { brightness: 104, contrast: 105, grayscale: 0, sepia: 35 },
+    soft: { brightness: 108, contrast: 90, grayscale: 0, sepia: 0 }
+};
+
+function syncFilterPresetButtons() {
+    document.querySelectorAll('.filter-preset-btn').forEach(btn => {
+        const preset = FILTER_PRESETS[btn.getAttribute('data-preset')];
+        const isMatch = Boolean(
+            preset &&
+            editState.filters.brightness === preset.brightness &&
+            editState.filters.contrast === preset.contrast &&
+            editState.filters.grayscale === preset.grayscale &&
+            editState.filters.sepia === preset.sepia
+        );
+        btn.classList.toggle('active', isMatch);
+    });
+}
+
 function updateFilterBadges() {
     DOM.valBrightness.textContent = editState.filters.brightness + '%';
     DOM.valContrast.textContent = editState.filters.contrast + '%';
     DOM.valGrayscale.textContent = editState.filters.grayscale + '%';
     DOM.valSepia.textContent = editState.filters.sepia + '%';
+}
+
+function isCropTabActive() {
+    return Boolean(DOM.tabCrop && DOM.tabCrop.classList.contains('active'));
+}
+
+function isResizerTabActive() {
+    return Boolean(DOM.tabResizer && DOM.tabResizer.classList.contains('active'));
+}
+
+function captureCropFractions() {
+    if (!DOM.cropSourceImage || !DOM.cropBox || !DOM.editModal) return;
+    if (DOM.editModal.classList.contains('is-stretch-preview')) return;
+    const dispW = parseFloat(DOM.cropWorkspace?.style.width) || DOM.cropSourceImage.clientWidth || 0;
+    const dispH = parseFloat(DOM.cropWorkspace?.style.height) || DOM.cropSourceImage.clientHeight || 0;
+    if (!dispW || !dispH) return;
+
+    const l = parseFloat(DOM.cropBox.style.left);
+    const t = parseFloat(DOM.cropBox.style.top);
+    const w = parseFloat(DOM.cropBox.style.width);
+    const h = parseFloat(DOM.cropBox.style.height);
+    if (isNaN(w) || isNaN(h) || w <= 0 || h <= 0) return;
+
+    editState.cropFractions = {
+        left: Math.max(0, Math.min(1, (isNaN(l) ? 0 : l) / dispW)),
+        top: Math.max(0, Math.min(1, (isNaN(t) ? 0 : t) / dispH)),
+        width: Math.max(0.01, Math.min(1, w / dispW)),
+        height: Math.max(0.01, Math.min(1, h / dispH))
+    };
+}
+
+function capturePerspectiveFractions() {
+    const dispW = parseFloat(DOM.cropWorkspace?.style.width) || DOM.cropSourceImage?.clientWidth || 0;
+    const dispH = parseFloat(DOM.cropWorkspace?.style.height) || DOM.cropSourceImage?.clientHeight || 0;
+    if (!dispW || !dispH) return;
+    editState.perspectiveFractions = editState.perspectivePoints.map(pt => ({
+        x: Math.max(0, Math.min(1, pt.x / dispW)),
+        y: Math.max(0, Math.min(1, pt.y / dispH))
+    }));
+}
+
+function getCoverCropRect(srcW, srcH, dstW, dstH, offsetX = 0.5, offsetY = 0.5) {
+    if (srcW <= 0 || srcH <= 0 || dstW <= 0 || dstH <= 0) {
+        return { cutX: 0, cutY: 0, cutW: srcW, cutH: srcH, needsCut: false, axis: null };
+    }
+    const srcRatio = srcW / srcH;
+    const dstRatio = dstW / dstH;
+    if (Math.abs(srcRatio - dstRatio) <= 0.005) {
+        return { cutX: 0, cutY: 0, cutW: srcW, cutH: srcH, needsCut: false, axis: null };
+    }
+    if (dstRatio > srcRatio) {
+        const cutW = srcW;
+        const cutH = Math.max(1, Math.round(srcW / dstRatio));
+        const maxShift = Math.max(0, srcH - cutH);
+        const clampedOff = Math.max(0, Math.min(1, isNaN(offsetY) ? 0.5 : offsetY));
+        return { cutX: 0, cutY: Math.round(maxShift * clampedOff), cutW, cutH, needsCut: true, axis: 'y' };
+    }
+    const cutH = srcH;
+    const cutW = Math.max(1, Math.round(srcH * dstRatio));
+    const maxShift = Math.max(0, srcW - cutW);
+    const clampedOff = Math.max(0, Math.min(1, isNaN(offsetX) ? 0.5 : offsetX));
+    return { cutX: Math.round(maxShift * clampedOff), cutY: 0, cutW, cutH, needsCut: true, axis: 'x' };
+}
+
+function getEditBaseDimensions() {
+    const fileObj = STATE.files[editState.index];
+    if (!fileObj) return { baseW: 1, baseH: 1 };
+
+    const natW = fileObj._naturalWidth || fileObj.width || 1;
+    const natH = fileObj._naturalHeight || fileObj.height || 1;
+    const isQuarterTurn = editState.rotation % 180 !== 0;
+    const rotW = isQuarterTurn ? natH : natW;
+    const rotH = isQuarterTurn ? natW : natH;
+
+    if (!editState.perspectiveMode && editState.cropFractions) {
+        return {
+            baseW: Math.max(1, Math.round(rotW * editState.cropFractions.width)),
+            baseH: Math.max(1, Math.round(rotH * editState.cropFractions.height))
+        };
+    }
+    return { baseW: Math.max(1, rotW), baseH: Math.max(1, rotH) };
+}
+
+function getComputedResizeTarget(srcW, srcH) {
+    const r = editState.resize;
+    if (!r || !r.dirty) return { targetW: srcW, targetH: srcH, pct: 100 };
+
+    if (r.mode === 'percent') {
+        const pct = Math.max(1, Math.min(500, Math.round(Number(r.percent) || 100)));
+        return {
+            targetW: Math.max(1, Math.min(10000, Math.round(srcW * (pct / 100)))),
+            targetH: Math.max(1, Math.min(10000, Math.round(srcH * (pct / 100)))),
+            pct
+        };
+    }
+
+    const targetW = Math.max(1, Math.min(10000, Math.round(Number(r.width) || srcW)));
+    const targetH = Math.max(1, Math.min(10000, Math.round(Number(r.height) || srcH)));
+    return {
+        targetW,
+        targetH,
+        pct: Math.max(1, Math.round((targetW / Math.max(1, srcW)) * 100))
+    };
+}
+
+function syncLockAspectButtonUI() {
+    if (!DOM.resizeLockAspect) return;
+    const locked = Boolean(editState.resize.lockAspect);
+    DOM.resizeLockAspect.classList.toggle('active', locked);
+    DOM.resizeLockAspect.setAttribute('aria-pressed', String(locked));
+    DOM.resizeLockAspect.innerHTML = `<i data-lucide="${locked ? 'lock' : 'unlock'}"></i>`;
+    if (typeof lucide !== 'undefined') {
+        lucide.createIcons({ nodes: [DOM.resizeLockAspect] });
+    }
+}
+
+function syncResizerPreviewOverlay() {
+    if (!DOM.editModal || !DOM.cropWorkspace || !DOM.cropSourceImage) return;
+
+    const r = editState.resize;
+    const inPxResizer = isResizerTabActive() && r.mode === 'px' && !r.lockAspect;
+    if (!inPxResizer) {
+        if (DOM.resizerFitOverlay) DOM.resizerFitOverlay.style.display = 'none';
+        editState.resizerFitBounds = null;
+        if (DOM.editModal.classList.contains('is-stretch-preview')) {
+            DOM.editModal.classList.remove('is-stretch-preview');
+            syncCropWorkspaceBounds(true);
+        }
+        return;
+    }
+
+    const { baseW, baseH } = getEditBaseDimensions();
+    const { targetW, targetH } = getComputedResizeTarget(baseW, baseH);
+    const ratioMismatch = Math.abs((targetW / Math.max(1, targetH)) - (baseW / Math.max(1, baseH))) > 0.005;
+
+    if (!ratioMismatch) {
+        if (DOM.resizerFitOverlay) DOM.resizerFitOverlay.style.display = 'none';
+        editState.resizerFitBounds = null;
+        if (DOM.editModal.classList.contains('is-stretch-preview')) {
+            DOM.editModal.classList.remove('is-stretch-preview');
+            syncCropWorkspaceBounds(true);
+        }
+        return;
+    }
+
+    if (r.fitMode === 'stretch') {
+        if (DOM.resizerFitOverlay) DOM.resizerFitOverlay.style.display = 'none';
+        editState.resizerFitBounds = null;
+        const container = DOM.cropWorkspace.parentElement;
+        if (container) {
+            const pad = window.innerWidth <= 1000 ? 20 : 48;
+            const availW = Math.max(80, container.clientWidth - pad);
+            const availH = Math.max(80, Math.min(container.clientHeight - pad, window.innerWidth <= 1000 ? 600 : 440));
+            const scale = Math.min(availW / targetW, availH / targetH);
+            const stretchW = Math.max(36, Math.round(targetW * scale));
+            const stretchH = Math.max(36, Math.round(targetH * scale));
+            DOM.editModal.classList.add('is-stretch-preview');
+            DOM.cropWorkspace.style.width = stretchW + 'px';
+            DOM.cropWorkspace.style.height = stretchH + 'px';
+        }
+        return;
+    }
+
+    if (DOM.editModal.classList.contains('is-stretch-preview')) {
+        DOM.editModal.classList.remove('is-stretch-preview');
+        syncCropWorkspaceBounds(true);
+    }
+
+    const dispW = parseFloat(DOM.cropWorkspace.style.width) || DOM.cropSourceImage.clientWidth || 0;
+    const dispH = parseFloat(DOM.cropWorkspace.style.height) || DOM.cropSourceImage.clientHeight || 0;
+    if (!dispW || !dispH || !DOM.resizerFitOverlay) return;
+
+    const cf = (!editState.perspectiveMode && editState.cropFractions)
+        ? editState.cropFractions
+        : { left: 0, top: 0, width: 1, height: 1 };
+    const baseDispL = cf.left * dispW;
+    const baseDispT = cf.top * dispH;
+    const baseDispW = Math.max(1, cf.width * dispW);
+    const baseDispH = Math.max(1, cf.height * dispH);
+
+    const rect = getCoverCropRect(baseDispW, baseDispH, targetW, targetH, r.fitOffsetX, r.fitOffsetY);
+    if (!rect.needsCut) {
+        DOM.resizerFitOverlay.style.display = 'none';
+        editState.resizerFitBounds = null;
+        return;
+    }
+
+    DOM.resizerFitOverlay.style.display = 'block';
+    DOM.resizerFitOverlay.style.left = Math.round(baseDispL + rect.cutX) + 'px';
+    DOM.resizerFitOverlay.style.top = Math.round(baseDispT + rect.cutY) + 'px';
+    DOM.resizerFitOverlay.style.width = rect.cutW + 'px';
+    DOM.resizerFitOverlay.style.height = rect.cutH + 'px';
+
+    if (DOM.resizerFitHint) {
+        DOM.resizerFitHint.textContent = rect.axis === 'y'
+            ? 'Drag vertically • top/bottom cut'
+            : 'Drag horizontally • sides cut';
+    }
+
+    editState.resizerFitBounds = {
+        baseDispL,
+        baseDispT,
+        baseDispW,
+        baseDispH,
+        cutW: rect.cutW,
+        cutH: rect.cutH,
+        axis: rect.axis
+    };
+}
+
+function syncResizerUI(fromBaseChange = false) {
+    if (!DOM.tabResizer) return;
+    const { baseW, baseH } = getEditBaseDimensions();
+    const r = editState.resize;
+
+    if (!r.dirty) {
+        r.width = baseW;
+        r.height = baseH;
+        r.percent = 100;
+    }
+
+    const isPct = r.mode === 'percent';
+    if (DOM.btnResizeModePx) DOM.btnResizeModePx.classList.toggle('active', !isPct);
+    if (DOM.btnResizeModePct) DOM.btnResizeModePct.classList.toggle('active', isPct);
+    if (DOM.resizePxGroup) DOM.resizePxGroup.style.display = isPct ? 'none' : 'flex';
+    if (DOM.resizePercentGroup) DOM.resizePercentGroup.style.display = isPct ? 'flex' : 'none';
+
+    if (DOM.btnResizeFit) DOM.btnResizeFit.classList.toggle('active', r.fitMode !== 'stretch');
+    if (DOM.btnResizeStretch) DOM.btnResizeStretch.classList.toggle('active', r.fitMode === 'stretch');
+
+    if (DOM.resizeWidth && (fromBaseChange || document.activeElement !== DOM.resizeWidth)) {
+        DOM.resizeWidth.value = r.width || baseW;
+    }
+    if (DOM.resizeHeight && (fromBaseChange || document.activeElement !== DOM.resizeHeight)) {
+        DOM.resizeHeight.value = r.height || baseH;
+    }
+    syncLockAspectButtonUI();
+
+    const { targetW, targetH, pct } = getComputedResizeTarget(baseW, baseH);
+    if (DOM.resizePercentRange) DOM.resizePercentRange.value = Math.min(200, Math.max(10, pct));
+    if (DOM.resizePercentInput && (fromBaseChange || document.activeElement !== DOM.resizePercentInput)) {
+        DOM.resizePercentInput.value = isPct ? r.percent : pct;
+    }
+    if (DOM.valResizePercent) DOM.valResizePercent.textContent = `${isPct ? r.percent : pct}%`;
+
+    document.querySelectorAll('.resizer-pct-btn').forEach(btn => {
+        const btnPct = parseInt(btn.getAttribute('data-pct'), 10);
+        btn.classList.toggle('active', (isPct ? r.percent : pct) === btnPct);
+    });
+
+    if (DOM.resizeOutputBadge) {
+        DOM.resizeOutputBadge.textContent = `${targetW} × ${targetH} px`;
+    }
+
+    syncResizerPreviewOverlay();
+}
+
+function syncFlipButtonsUI() {
+    if (DOM.btnFlipH) {
+        DOM.btnFlipH.classList.toggle('active', Boolean(editState.flipH));
+        DOM.btnFlipH.setAttribute('aria-pressed', String(Boolean(editState.flipH)));
+    }
+    if (DOM.btnFlipV) {
+        DOM.btnFlipV.classList.toggle('active', Boolean(editState.flipV));
+        DOM.btnFlipV.setAttribute('aria-pressed', String(Boolean(editState.flipV)));
+    }
+}
+
+function bakeTransformedImage(img, scale = 1) {
+    const isQuarterTurn = editState.rotation % 180 !== 0;
+    const baseW = isQuarterTurn ? img.height : img.width;
+    const baseH = isQuarterTurn ? img.width : img.height;
+    const cw = Math.max(1, Math.round(baseW * scale));
+    const ch = Math.max(1, Math.round(baseH * scale));
+
+    const canvas = document.createElement('canvas');
+    canvas.width = cw;
+    canvas.height = ch;
+    const ctx = canvas.getContext('2d', { willReadFrequently: true });
+    ctx.filter = `brightness(${editState.filters.brightness}%) contrast(${editState.filters.contrast}%) grayscale(${editState.filters.grayscale}%) sepia(${editState.filters.sepia}%)`;
+    ctx.translate(cw / 2, ch / 2);
+    ctx.scale(editState.flipH ? -1 : 1, editState.flipV ? -1 : 1);
+    ctx.rotate(editState.rotation * Math.PI / 180);
+    ctx.drawImage(img, -img.width * scale / 2, -img.height * scale / 2, img.width * scale, img.height * scale);
+    return canvas;
+}
+
+function syncCropWorkspaceBounds(preserveSelection = false) {
+    if (!DOM.cropSourceImage || !DOM.cropWorkspace || !DOM.cropBox) return;
+
+    const wasStretched = DOM.editModal && DOM.editModal.classList.contains('is-stretch-preview');
+    if (wasStretched) DOM.editModal.classList.remove('is-stretch-preview');
+
+    DOM.cropWorkspace.style.width = '';
+    DOM.cropWorkspace.style.height = '';
+
+    const displayedW = DOM.cropSourceImage.clientWidth;
+    const displayedH = DOM.cropSourceImage.clientHeight;
+    if (!displayedW || !displayedH) return;
+
+    DOM.cropWorkspace.style.width = displayedW + 'px';
+    DOM.cropWorkspace.style.height = displayedH + 'px';
+
+    if (preserveSelection && editState.cropFractions) {
+        const cf = editState.cropFractions;
+        const minSize = Math.min(30, displayedW, displayedH);
+        const boxW = Math.max(minSize, Math.min(displayedW, Math.round(cf.width * displayedW)));
+        const boxH = Math.max(minSize, Math.min(displayedH, Math.round(cf.height * displayedH)));
+        const boxL = Math.max(0, Math.min(displayedW - boxW, Math.round(cf.left * displayedW)));
+        const boxT = Math.max(0, Math.min(displayedH - boxH, Math.round(cf.top * displayedH)));
+        DOM.cropBox.style.left = boxL + 'px';
+        DOM.cropBox.style.top = boxT + 'px';
+        DOM.cropBox.style.width = boxW + 'px';
+        DOM.cropBox.style.height = boxH + 'px';
+        if (editState.perspectiveFractions) {
+            editState.perspectivePoints = editState.perspectiveFractions.map(rp => ({
+                x: Math.max(0, Math.min(displayedW, rp.x * displayedW)),
+                y: Math.max(0, Math.min(displayedH, rp.y * displayedH))
+            }));
+        } else {
+            editState.perspectivePoints = [
+                { x: 0, y: 0 },
+                { x: displayedW, y: 0 },
+                { x: displayedW, y: displayedH },
+                { x: 0, y: displayedH }
+            ];
+        }
+    } else {
+        DOM.cropBox.style.left = '0px';
+        DOM.cropBox.style.top = '0px';
+        DOM.cropBox.style.width = displayedW + 'px';
+        DOM.cropBox.style.height = displayedH + 'px';
+        editState.cropFractions = { left: 0, top: 0, width: 1, height: 1 };
+        editState.perspectivePoints = [
+            { x: 0, y: 0 },
+            { x: displayedW, y: 0 },
+            { x: displayedW, y: displayedH },
+            { x: 0, y: displayedH }
+        ];
+        editState.perspectiveFractions = null;
+    }
+
+    updatePerspectiveUI();
+    syncResizerUI(true);
 }
 
 function updateEditPreview(resetCropBox = false) {
@@ -3384,26 +3910,16 @@ function updateEditPreview(resetCropBox = false) {
             img.onload = function () {
                 if (generation !== editPreviewGeneration) return;
 
-                const canvas = document.createElement('canvas');
-                const ctx = canvas.getContext('2d', { willReadFrequently: true });
-
-                let cw = img.width;
-                let ch = img.height;
-                if (editState.rotation % 180 !== 0) {
-                    cw = img.height;
-                    ch = img.width;
+                const fileObj = STATE.files[editState.index];
+                if (fileObj) {
+                    fileObj._naturalWidth = img.width;
+                    fileObj._naturalHeight = img.height;
                 }
-
-                const previewScale = Math.min(1, 1600 / Math.max(cw, ch));
-                cw = Math.max(1, Math.round(cw * previewScale));
-                ch = Math.max(1, Math.round(ch * previewScale));
-
-                canvas.width = cw;
-                canvas.height = ch;
-                ctx.filter = `brightness(${editState.filters.brightness}%) contrast(${editState.filters.contrast}%) grayscale(${editState.filters.grayscale}%) sepia(${editState.filters.sepia}%)`;
-                ctx.translate(cw / 2, ch / 2);
-                ctx.rotate(editState.rotation * Math.PI / 180);
-                ctx.drawImage(img, -img.width * previewScale / 2, -img.height * previewScale / 2, img.width * previewScale, img.height * previewScale);
+                const isQuarterTurn = editState.rotation % 180 !== 0;
+                const rotW = isQuarterTurn ? img.height : img.width;
+                const rotH = isQuarterTurn ? img.width : img.height;
+                const previewScale = Math.min(1, 1600 / Math.max(rotW, rotH));
+                const canvas = bakeTransformedImage(img, previewScale);
 
                 canvas.toBlob((blob) => {
                     if (!blob || generation !== editPreviewGeneration) {
@@ -3420,25 +3936,7 @@ function updateEditPreview(resetCropBox = false) {
 
                     DOM.cropSourceImage.onload = () => {
                         if (!resetCropBox) return;
-                        setTimeout(() => {
-                            const displayedW = DOM.cropSourceImage.clientWidth;
-                            const displayedH = DOM.cropSourceImage.clientHeight;
-                            if (!displayedW || !displayedH) return;
-
-                            DOM.cropBox.style.left = '0px';
-                            DOM.cropBox.style.top = '0px';
-                            DOM.cropBox.style.width = displayedW + 'px';
-                            DOM.cropBox.style.height = displayedH + 'px';
-                            DOM.cropWorkspace.style.width = displayedW + 'px';
-                            DOM.cropWorkspace.style.height = displayedH + 'px';
-                            editState.perspectivePoints = [
-                                { x: 0, y: 0 },
-                                { x: displayedW, y: 0 },
-                                { x: displayedW, y: displayedH },
-                                { x: 0, y: displayedH }
-                            ];
-                            updatePerspectiveUI();
-                        }, 50);
+                        setTimeout(() => syncCropWorkspaceBounds(false), 50);
                     };
                     DOM.cropSourceImage.src = previewUrl;
                 }, fileObj.type === 'image/png' ? 'image/png' : 'image/jpeg', 0.88);
@@ -3486,6 +3984,16 @@ function initEditEvents() {
         btn.addEventListener('click', (e) => {
             const target = e.currentTarget;
             const sidebar = DOM.editModal.querySelector('.edit-sidebar');
+            const isMobile = window.innerWidth <= 1000;
+            const isAlreadyActive = target.classList.contains('active');
+            const isControlsOpen = sidebar && sidebar.classList.contains('controls-open');
+
+            if (isMobile && isAlreadyActive && isControlsOpen) {
+                sidebar.classList.remove('controls-open');
+                DOM.editModal.classList.remove('controls-open');
+                setTimeout(() => syncCropWorkspaceBounds(true), 220);
+                return;
+            }
 
             document.querySelectorAll('.edit-tab-btn').forEach(b => b.classList.remove('active'));
             document.querySelectorAll('.edit-panel').forEach(p => p.classList.remove('active'));
@@ -3493,16 +4001,43 @@ function initEditEvents() {
             const panel = document.getElementById(target.getAttribute('data-tab'));
             target.classList.add('active');
             panel.classList.add('active');
+            DOM.editModal.classList.toggle('is-crop-tab', panel.id === 'tab-crop');
+            if (panel.id === 'tab-crop') {
+                updatePerspectiveUI();
+            }
+            if (panel.id === 'tab-resizer') {
+                syncResizerUI(true);
+            } else {
+                syncResizerPreviewOverlay();
+            }
 
             if (sidebar) {
+                const wasOpen = sidebar.classList.contains('controls-open');
                 sidebar.classList.add('controls-open');
                 DOM.editModal.classList.add('controls-open');
+                if (isMobile && !wasOpen) {
+                    setTimeout(() => syncCropWorkspaceBounds(true), 220);
+                }
             }
         });
     });
 
     DOM.btnRotateLeft.addEventListener('click', () => { editState.rotation = (editState.rotation - 90) % 360; updateEditPreview(true); });
     DOM.btnRotateRight.addEventListener('click', () => { editState.rotation = (editState.rotation + 90) % 360; updateEditPreview(true); });
+    if (DOM.btnFlipH) {
+        DOM.btnFlipH.addEventListener('click', () => {
+            editState.flipH = !editState.flipH;
+            syncFlipButtonsUI();
+            updateEditPreview(false);
+        });
+    }
+    if (DOM.btnFlipV) {
+        DOM.btnFlipV.addEventListener('click', () => {
+            editState.flipV = !editState.flipV;
+            syncFlipButtonsUI();
+            updateEditPreview(false);
+        });
+    }
 
     let filterPreviewTimer = null;
     const applyFilters = (resetCrop = false) => {
@@ -3511,6 +4046,7 @@ function initEditEvents() {
         editState.filters.grayscale = parseInt(DOM.filterGrayscale.value);
         editState.filters.sepia = parseInt(DOM.filterSepia.value);
         updateFilterBadges();
+        syncFilterPresetButtons();
 
         // GPU Real-Time hardware acceleration: apply CSS filter directly for instant 60 FPS slider response
         if (DOM.cropSourceImage) {
@@ -3524,21 +4060,148 @@ function initEditEvents() {
         }, 200);
     };
 
+    const setFilterSliders = (values) => {
+        DOM.filterBrightness.value = values.brightness;
+        DOM.filterContrast.value = values.contrast;
+        DOM.filterGrayscale.value = values.grayscale;
+        DOM.filterSepia.value = values.sepia;
+        applyFilters(false);
+    };
+
+    document.querySelectorAll('.filter-preset-btn').forEach(btn => {
+        btn.addEventListener('click', () => {
+            const preset = FILTER_PRESETS[btn.getAttribute('data-preset')];
+            if (preset) setFilterSliders(preset);
+        });
+    });
+
     DOM.filterBrightness.addEventListener('input', () => applyFilters(false));
     DOM.filterContrast.addEventListener('input', () => applyFilters(false));
     DOM.filterGrayscale.addEventListener('input', () => applyFilters(false));
     DOM.filterSepia.addEventListener('input', () => applyFilters(false));
 
     DOM.btnResetFilters.addEventListener('click', () => {
-        DOM.filterBrightness.value = 100;
-        DOM.filterContrast.value = 100;
-        DOM.filterGrayscale.value = 0;
-        DOM.filterSepia.value = 0;
-        applyFilters(false);
+        setFilterSliders({ brightness: 100, contrast: 100, grayscale: 0, sepia: 0 });
     });
 
     DOM.overridePageSize.addEventListener('change', (e) => { editState.pageSizeOverride = e.target.value; });
     DOM.overrideMargin.addEventListener('change', (e) => { editState.marginOverride = e.target.value; });
+
+    if (DOM.btnResizeModePx && DOM.btnResizeModePct) {
+        const setResizeMode = (mode) => {
+            const { baseW, baseH } = getEditBaseDimensions();
+            const prevTarget = getComputedResizeTarget(baseW, baseH);
+            editState.resize.mode = mode;
+            if (mode === 'px' && editState.resize.dirty) {
+                editState.resize.width = prevTarget.targetW;
+                editState.resize.height = prevTarget.targetH;
+            } else if (mode === 'percent' && editState.resize.dirty) {
+                editState.resize.percent = prevTarget.pct;
+            }
+            syncResizerUI(true);
+        };
+        DOM.btnResizeModePx.addEventListener('click', () => setResizeMode('px'));
+        DOM.btnResizeModePct.addEventListener('click', () => setResizeMode('percent'));
+    }
+
+    const applyPercentValue = (rawPct) => {
+        const pct = Math.max(1, Math.min(500, Math.round(Number(rawPct) || 100)));
+        const { baseW, baseH } = getEditBaseDimensions();
+        editState.resize.percent = pct;
+        editState.resize.dirty = pct !== 100;
+        editState.resize.width = Math.max(1, Math.round(baseW * (pct / 100)));
+        editState.resize.height = Math.max(1, Math.round(baseH * (pct / 100)));
+        syncResizerUI(true);
+    };
+
+    if (DOM.resizePercentRange) {
+        DOM.resizePercentRange.addEventListener('input', (e) => applyPercentValue(e.target.value));
+    }
+    if (DOM.resizePercentInput) {
+        DOM.resizePercentInput.addEventListener('change', (e) => applyPercentValue(e.target.value));
+        DOM.resizePercentInput.addEventListener('input', (e) => {
+            const raw = parseInt(e.target.value, 10);
+            if (!isNaN(raw) && raw > 0) applyPercentValue(raw);
+        });
+    }
+    document.querySelectorAll('.resizer-pct-btn').forEach(btn => {
+        btn.addEventListener('click', () => {
+            applyPercentValue(parseInt(btn.getAttribute('data-pct'), 10));
+        });
+    });
+
+    if (DOM.btnResizeFit && DOM.btnResizeStretch) {
+        const setResizeFitMode = (fitMode) => {
+            editState.resize.fitMode = fitMode;
+            if (editState.resize.lockAspect) {
+                editState.resize.lockAspect = false;
+            }
+            syncResizerUI(true);
+        };
+        DOM.btnResizeFit.addEventListener('click', () => setResizeFitMode('fit'));
+        DOM.btnResizeStretch.addEventListener('click', () => setResizeFitMode('stretch'));
+    }
+
+    if (DOM.resizeLockAspect) {
+        DOM.resizeLockAspect.addEventListener('click', () => {
+            editState.resize.lockAspect = !editState.resize.lockAspect;
+            if (editState.resize.lockAspect && editState.resize.width > 0) {
+                const { baseW, baseH } = getEditBaseDimensions();
+                editState.resize.height = Math.max(1, Math.round((editState.resize.width * baseH) / Math.max(1, baseW)));
+                editState.resize.dirty = !(editState.resize.width === baseW && editState.resize.height === baseH);
+                syncResizerUI(true);
+            } else {
+                syncLockAspectButtonUI();
+                syncResizerPreviewOverlay();
+            }
+        });
+    }
+
+    const handlePxInput = (axis, rawValue, clampNow = false) => {
+        const parsed = parseInt(rawValue, 10);
+        if (isNaN(parsed) || parsed < 1) {
+            if (clampNow) syncResizerUI(true);
+            return;
+        }
+        const val = Math.min(10000, Math.max(1, parsed));
+        const { baseW, baseH } = getEditBaseDimensions();
+        if (axis === 'w') {
+            editState.resize.width = val;
+            if (editState.resize.lockAspect) {
+                editState.resize.height = Math.max(1, Math.min(10000, Math.round((val * baseH) / Math.max(1, baseW))));
+            }
+        } else {
+            editState.resize.height = val;
+            if (editState.resize.lockAspect) {
+                editState.resize.width = Math.max(1, Math.min(10000, Math.round((val * baseW) / Math.max(1, baseH))));
+            }
+        }
+        editState.resize.dirty = !(editState.resize.width === baseW && editState.resize.height === baseH);
+        syncResizerUI(false);
+    };
+
+    if (DOM.resizeWidth) {
+        DOM.resizeWidth.addEventListener('input', (e) => handlePxInput('w', e.target.value, false));
+        DOM.resizeWidth.addEventListener('change', (e) => handlePxInput('w', e.target.value, true));
+    }
+    if (DOM.resizeHeight) {
+        DOM.resizeHeight.addEventListener('input', (e) => handlePxInput('h', e.target.value, false));
+        DOM.resizeHeight.addEventListener('change', (e) => handlePxInput('h', e.target.value, true));
+    }
+
+    if (DOM.btnResetResize) {
+        DOM.btnResetResize.addEventListener('click', () => {
+            const { baseW, baseH } = getEditBaseDimensions();
+            editState.resize.width = baseW;
+            editState.resize.height = baseH;
+            editState.resize.percent = 100;
+            editState.resize.fitMode = 'fit';
+            editState.resize.fitOffsetX = 0.5;
+            editState.resize.fitOffsetY = 0.5;
+            editState.resize.dirty = false;
+            syncResizerUI(true);
+        });
+    }
 
     DOM.closeEditModal.addEventListener('click', closeEditInterface);
     DOM.btnCancelEdit.addEventListener('click', closeEditInterface);
@@ -3577,25 +4240,7 @@ function initEditEvents() {
 
         setTimeout(() => {
             if (!DOM.cropSourceImage || editState.index === -1) return;
-            const displayedW = DOM.cropSourceImage.clientWidth;
-            const displayedH = DOM.cropSourceImage.clientHeight;
-            if (displayedW && displayedH) {
-                DOM.cropWorkspace.style.width = displayedW + 'px';
-                DOM.cropWorkspace.style.height = displayedH + 'px';
-
-                DOM.cropBox.style.left = '0px';
-                DOM.cropBox.style.top = '0px';
-                DOM.cropBox.style.width = displayedW + 'px';
-                DOM.cropBox.style.height = displayedH + 'px';
-
-                editState.perspectivePoints = [
-                    { x: 0, y: 0 },
-                    { x: displayedW, y: 0 },
-                    { x: displayedW, y: displayedH },
-                    { x: 0, y: displayedH }
-                ];
-                updatePerspectiveUI();
-            }
+            syncCropWorkspaceBounds(true);
         }, 50);
     };
 
@@ -3607,6 +4252,16 @@ function initEditEvents() {
             toggleFullscreenFunc();
         });
     }
+
+    let editModalResizeTimer = null;
+    window.addEventListener('resize', () => {
+        if (!DOM.editModal || DOM.editModal.style.display === 'none' || editState.index === -1) return;
+        if (editModalResizeTimer !== null) clearTimeout(editModalResizeTimer);
+        editModalResizeTimer = setTimeout(() => {
+            editModalResizeTimer = null;
+            requestAnimationFrame(() => syncCropWorkspaceBounds(true));
+        }, 60);
+    });
 
     window.addEventListener('keydown', (e) => {
         if (!DOM.editModal || DOM.editModal.style.display === 'none') return;
@@ -3631,7 +4286,7 @@ function initEditEvents() {
     });
 
     DOM.cropBox.addEventListener('pointerdown', (e) => {
-        if (e.target.classList.contains('crop-handle')) return;
+        if (!isCropTabActive() || e.target.classList.contains('crop-handle')) return;
         e.preventDefault();
 
         endEditPointer();
@@ -3645,9 +4300,27 @@ function initEditEvents() {
         DOM.cropBox.setPointerCapture(e.pointerId);
     });
 
+    if (DOM.resizerFitOverlay) {
+        DOM.resizerFitOverlay.addEventListener('pointerdown', (e) => {
+            if (!isResizerTabActive() || !editState.resizerFitBounds) return;
+            e.preventDefault();
+            e.stopPropagation();
+
+            endEditPointer();
+            editState.resizerDragging = true;
+            editState.startX = e.clientX;
+            editState.startY = e.clientY;
+            editState.resizerStartOffsetX = editState.resize.fitOffsetX ?? 0.5;
+            editState.resizerStartOffsetY = editState.resize.fitOffsetY ?? 0.5;
+
+            DOM.resizerFitOverlay.setPointerCapture(e.pointerId);
+        });
+    }
+
     const cHandles = DOM.cropBox.querySelectorAll('.crop-handle');
     cHandles.forEach(handle => {
         const startCropDrag = (e, clientX, clientY) => {
+            if (!isCropTabActive()) return;
             e.stopPropagation(); e.preventDefault();
             endEditPointer();
 
@@ -3685,6 +4358,7 @@ function initEditEvents() {
             editState.startTop = editState.perspectivePoints[idx].y;
         };
         handle.addEventListener('pointerdown', (e) => {
+            if (!isCropTabActive()) return;
             e.stopPropagation(); e.preventDefault();
             startDrag(e.clientX, e.clientY);
             handle.setPointerCapture(e.pointerId);
@@ -3694,7 +4368,7 @@ function initEditEvents() {
     let editPointerFrame = null;
     let latestEditPointerEvent = null;
     window.addEventListener('pointermove', (e) => {
-        if (editState.dragging || editState.resizing || editState.perspectiveDraggingNode !== null) {
+        if (editState.dragging || editState.resizing || editState.perspectiveDraggingNode !== null || editState.resizerDragging) {
             e.preventDefault();
             latestEditPointerEvent = e;
             if (editPointerFrame === null) {
@@ -3721,6 +4395,26 @@ function initEditEvents() {
 }
 
 function handlePointerMove(e) {
+    if (editState.resizerDragging && editState.resizerFitBounds && DOM.resizerFitOverlay) {
+        const b = editState.resizerFitBounds;
+        const deltaX = e.clientX - editState.startX;
+        const deltaY = e.clientY - editState.startY;
+        const maxShiftX = Math.max(0, b.baseDispW - b.cutW);
+        const maxShiftY = Math.max(0, b.baseDispH - b.cutH);
+
+        if (maxShiftX > 0) {
+            const nextOffX = Math.max(0, Math.min(1, editState.resizerStartOffsetX + (deltaX / maxShiftX)));
+            editState.resize.fitOffsetX = nextOffX;
+            DOM.resizerFitOverlay.style.left = Math.round(b.baseDispL + maxShiftX * nextOffX) + 'px';
+        }
+        if (maxShiftY > 0) {
+            const nextOffY = Math.max(0, Math.min(1, editState.resizerStartOffsetY + (deltaY / maxShiftY)));
+            editState.resize.fitOffsetY = nextOffY;
+            DOM.resizerFitOverlay.style.top = Math.round(b.baseDispT + maxShiftY * nextOffY) + 'px';
+        }
+        return;
+    }
+
     if (!editState.dragging && !editState.resizing && editState.perspectiveDraggingNode === null) return;
 
     const displayedW = DOM.cropSourceImage.clientWidth;
@@ -3737,6 +4431,7 @@ function handlePointerMove(e) {
         newY = Math.max(0, Math.min(newY, displayedH));
 
         editState.perspectivePoints[editState.perspectiveDraggingNode] = { x: newX, y: newY };
+        capturePerspectiveFractions();
         updatePerspectiveUI();
         return;
     }
@@ -3756,6 +4451,7 @@ function handlePointerMove(e) {
 
         DOM.cropBox.style.left = newLeft + 'px';
         DOM.cropBox.style.top = newTop + 'px';
+        captureCropFractions();
     }
 
     if (editState.resizing) {
@@ -3827,14 +4523,23 @@ function handlePointerMove(e) {
         DOM.cropBox.style.height = newH + 'px';
         DOM.cropBox.style.left = newL + 'px';
         DOM.cropBox.style.top = newT + 'px';
+        captureCropFractions();
     }
 }
 
 function endEditPointer() {
+    if (editState.resizing || editState.dragging) {
+        captureCropFractions();
+        syncResizerUI(true);
+    }
+    if (editState.perspectiveDraggingNode !== null) {
+        capturePerspectiveFractions();
+    }
     editState.dragging = false;
     editState.resizing = false;
     editState.resizeNode = null;
     editState.perspectiveDraggingNode = null;
+    editState.resizerDragging = false;
 }
 
 function closeEditInterface() {
@@ -3848,8 +4553,8 @@ function closeEditInterface() {
         editPreviewObjectUrl = null;
     }
     DOM.editModal.style.display = 'none';
-    DOM.editModal.classList.remove('fullscreen-mode');
-    DOM.editModal.classList.remove('controls-open');
+    DOM.editModal.classList.remove('fullscreen-mode', 'controls-open', 'is-crop-tab', 'is-stretch-preview');
+    if (DOM.resizerFitOverlay) DOM.resizerFitOverlay.style.display = 'none';
     const editSidebar = DOM.editModal.querySelector('.edit-sidebar');
     if (editSidebar) editSidebar.classList.remove('controls-open');
     const mainArea = DOM.editModal.querySelector('.edit-main-area');
@@ -3887,6 +4592,8 @@ function applyCropAspectRatio() {
 
     DOM.cropBox.style.width = Math.round(boxW) + 'px';
     DOM.cropBox.style.height = Math.round(boxH) + 'px';
+    captureCropFractions();
+    syncResizerUI(true);
 }
 
 function getPerspectiveTransform(pts) {
@@ -3987,39 +4694,32 @@ async function applyImageEdits() {
             source.src = fileObj.originalPreviewUrl || fileObj.originalDataUrl;
         });
 
-        let bakedW = img.width;
-        let bakedH = img.height;
-        if (editState.rotation % 180 !== 0) {
-            bakedW = img.height;
-            bakedH = img.width;
+        const bakedCanvas = bakeTransformedImage(img, 1);
+        const bakedW = bakedCanvas.width;
+        const bakedH = bakedCanvas.height;
+
+        if (DOM.editModal.classList.contains('is-stretch-preview')) {
+            DOM.editModal.classList.remove('is-stretch-preview');
+            syncCropWorkspaceBounds(true);
         }
 
-        const bakedCanvas = document.createElement('canvas');
-        bakedCanvas.width = bakedW;
-        bakedCanvas.height = bakedH;
-        const bakedCtx = bakedCanvas.getContext('2d', { willReadFrequently: true });
-        bakedCtx.filter = `brightness(${editState.filters.brightness}%) contrast(${editState.filters.contrast}%) grayscale(${editState.filters.grayscale}%) sepia(${editState.filters.sepia}%)`;
-        bakedCtx.translate(bakedW / 2, bakedH / 2);
-        bakedCtx.rotate(editState.rotation * Math.PI / 180);
-        bakedCtx.drawImage(img, -img.width / 2, -img.height / 2);
-
-        const displayedW = DOM.cropSourceImage.clientWidth;
-        const displayedH = DOM.cropSourceImage.clientHeight;
+        const displayedW = DOM.cropSourceImage.clientWidth || bakedW;
+        const displayedH = DOM.cropSourceImage.clientHeight || bakedH;
         const scaleX = bakedW / displayedW;
         const scaleY = bakedH / displayedH;
         let finalCanvas;
 
         if (editState.perspectiveMode) {
-            finalCanvas = applyPerspectiveWarp(bakedCanvas, editState.perspectivePoints, scaleX, scaleY);
+            const pts = editState.perspectiveFractions
+                ? editState.perspectiveFractions.map(rp => ({ x: rp.x * displayedW, y: rp.y * displayedH }))
+                : editState.perspectivePoints;
+            finalCanvas = applyPerspectiveWarp(bakedCanvas, pts, scaleX, scaleY);
         } else {
-            const boxLeft = parseInt(DOM.cropBox.style.left) || 0;
-            const boxTop = parseInt(DOM.cropBox.style.top) || 0;
-            const boxWidth = parseInt(DOM.cropBox.style.width) || displayedW;
-            const boxHeight = parseInt(DOM.cropBox.style.height) || displayedH;
-            const finalW = Math.max(1, Math.round(boxWidth * scaleX));
-            const finalH = Math.max(1, Math.round(boxHeight * scaleY));
-            const cropX = Math.max(0, Math.round(boxLeft * scaleX));
-            const cropY = Math.max(0, Math.round(boxTop * scaleY));
+            const cf = editState.cropFractions || { left: 0, top: 0, width: 1, height: 1 };
+            const cropX = Math.max(0, Math.round(cf.left * bakedW));
+            const cropY = Math.max(0, Math.round(cf.top * bakedH));
+            const finalW = Math.max(1, Math.min(bakedW - cropX, Math.round(cf.width * bakedW)));
+            const finalH = Math.max(1, Math.min(bakedH - cropY, Math.round(cf.height * bakedH)));
 
             finalCanvas = document.createElement('canvas');
             finalCanvas.width = finalW;
@@ -4027,6 +4727,31 @@ async function applyImageEdits() {
             finalCanvas.getContext('2d', { willReadFrequently: true }).drawImage(
                 bakedCanvas, cropX, cropY, finalW, finalH, 0, 0, finalW, finalH
             );
+        }
+
+        if (editState.resize && editState.resize.dirty) {
+            const { targetW, targetH } = getComputedResizeTarget(finalCanvas.width, finalCanvas.height);
+            const useCoverFit = editState.resize.mode === 'px' && !editState.resize.lockAspect && editState.resize.fitMode !== 'stretch';
+            const srcRect = useCoverFit
+                ? getCoverCropRect(finalCanvas.width, finalCanvas.height, targetW, targetH, editState.resize.fitOffsetX, editState.resize.fitOffsetY)
+                : { cutX: 0, cutY: 0, cutW: finalCanvas.width, cutH: finalCanvas.height, needsCut: false };
+
+            if (targetW !== finalCanvas.width || targetH !== finalCanvas.height || srcRect.needsCut) {
+                const resizedCanvas = document.createElement('canvas');
+                resizedCanvas.width = targetW;
+                resizedCanvas.height = targetH;
+                const resizedCtx = resizedCanvas.getContext('2d', { willReadFrequently: true });
+                resizedCtx.imageSmoothingEnabled = true;
+                resizedCtx.imageSmoothingQuality = 'high';
+                resizedCtx.drawImage(
+                    finalCanvas,
+                    srcRect.cutX, srcRect.cutY, srcRect.cutW, srcRect.cutH,
+                    0, 0, targetW, targetH
+                );
+                finalCanvas.width = 0;
+                finalCanvas.height = 0;
+                finalCanvas = resizedCanvas;
+            }
         }
 
         const finalW = finalCanvas.width;
@@ -4076,9 +4801,16 @@ async function applyImageEdits() {
         fileObj.height = finalH;
         fileObj.sizeText = formatFileSize(outputBlob.size);
         fileObj.rotation = editState.rotation;
+        fileObj.flipH = editState.flipH;
+        fileObj.flipV = editState.flipV;
         fileObj.filters = { ...editState.filters };
         fileObj.pageSizeOverride = editState.pageSizeOverride;
         fileObj.marginOverride = editState.marginOverride;
+        if (editState.resize && editState.resize.dirty) {
+            fileObj.resize = { ...editState.resize };
+        } else {
+            delete fileObj.resize;
+        }
 
         closeEditInterface();
         updateUIState();
@@ -4121,9 +4853,12 @@ function resetEdits(index) {
         fileObj.height = img.height;
 
         delete fileObj.rotation;
+        delete fileObj.flipH;
+        delete fileObj.flipV;
         delete fileObj.filters;
         delete fileObj.pageSizeOverride;
         delete fileObj.marginOverride;
+        delete fileObj.resize;
 
         fileObj.sizeText = formatFileSize(fileObj.originalBytes);
 
@@ -4138,7 +4873,7 @@ async function downloadSinglePDF(index) {
     const fileObj = STATE.files[index];
     if (!fileObj) return;
 
-    const btn = document.querySelectorAll('.btn-crop-node')[index * 3 + 2];
+    const btn = document.querySelector(`.image-item-node[data-index="${index}"] .btn-save-pdf-node`);
     if (btn) btn.innerHTML = '<i data-lucide="loader" class="spin"></i> Saving...';
     if (typeof lucide !== 'undefined') {
         lucide.createIcons();
@@ -4167,20 +4902,8 @@ async function downloadSinglePDF(index) {
             STATE.settings.imageFitting
         );
 
-        const doc = new jsPDF({
-            orientation: pageConfig.pageW > pageConfig.pageH ? 'l' : 'p',
-            unit: 'pt',
-            format: [pageConfig.pageW, pageConfig.pageH],
-            compress: true
-        });
-
-        let singleImageSource = processedResult.url;
-        if (processedResult.getUint8Array) {
-            const arr = await processedResult.getUint8Array();
-            if (arr) singleImageSource = arr;
-        } else if (processedResult.blob) {
-            singleImageSource = new Uint8Array(await processedResult.blob.arrayBuffer());
-        }
+        const doc = new jsPDF(createPdfDocConfig(pageConfig));
+        const singleImageSource = await resolveProcessedImageSource(processedResult);
 
         doc.addImage(
             singleImageSource,
@@ -4191,14 +4914,18 @@ async function downloadSinglePDF(index) {
             pageConfig.imgH
         );
 
+        if (STATE.settings.watermarkText && STATE.settings.watermarkText.trim()) {
+            applyWatermark(doc, pageConfig, STATE.settings.watermarkText.trim());
+        }
+
         const originalName = fileObj.name.split('.')[0];
         doc.save(`${originalName}_PicToPDF.pdf`);
     } catch (err) {
         console.error("Failed to generate single PDF", err);
         showToast("Failed to generate PDF for this image.", { type: 'error' });
+    } finally {
+        updateUIState();
     }
-
-    updateUIState();
 }
 
 // Expose card action functions to window for inline onclick handlers in ES modules

@@ -1,11 +1,11 @@
-const CACHE_NAME = 'pictopdf-v9';
+const CACHE_NAME = 'pictopdf-v20';
 const ASSETS_TO_CACHE = [
   './',
   './index.html',
-  './css/styles.css?v=75',
-  './js/app.js?v=78',
-  './js/modules/state.js',
-  './js/modules/theme.js',
+  './css/styles.css?v=86',
+  './js/app.js?v=85',
+  './js/modules/state.js?v=85',
+  './js/modules/theme.js?v=85',
   './manifest.json',
   './assets/favicon.svg',
   './assets/icons/icon-192.png',

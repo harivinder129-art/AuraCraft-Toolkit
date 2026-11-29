@@ -37,7 +37,7 @@
     <link rel="icon" type="image/png" sizes="192x192" href="assets/icons/icon-192.png">
 
     <!-- Stylesheets -->
-    <link rel="stylesheet" href="css/styles.css?v=75">
+    <link rel="stylesheet" href="css/styles.css?v=86">
 
 </head>
 
@@ -168,9 +168,15 @@
                                 <span class="size-unit">KB</span>
                             </span>
                         </div>
-                        <button class="btn-clear-all" id="btnClearAll" title="Clear all files">
-                            <i data-lucide="trash-2"></i> Clear All
-                        </button>
+                        <div class="header-utility-buttons">
+                            <button type="button" class="btn-header-action" id="btnReverseOrder"
+                                title="Reverse page order" aria-label="Reverse page order" disabled>
+                                <i data-lucide="arrow-down-up"></i><span class="btn-header-label">Reverse</span>
+                            </button>
+                            <button type="button" class="btn-clear-all" id="btnClearAll" title="Clear all files">
+                                <i data-lucide="trash-2"></i> Clear All
+                            </button>
+                        </div>
                     </div>
                 </div>
 
@@ -453,6 +459,9 @@
                         <button type="button" class="edit-tab-btn" data-tab="tab-layout">
                             <i data-lucide="layout"></i><span class="edit-tab-label">Layout</span>
                         </button>
+                        <button type="button" class="edit-tab-btn btn-resizer" id="btnResizer" data-tab="tab-resizer">
+                            <i data-lucide="scaling"></i><span class="edit-tab-label">Resizer</span>
+                        </button>
                     </div>
 
                     <!-- Crop & Rotate Panel -->
@@ -480,13 +489,19 @@
                             </div>
                         </div>
                         <div class="setting-group mt-4">
-                            <label class="setting-label">Rotation</label>
-                            <div style="display: flex; gap: 0.5rem;">
-                                <button type="button" class="btn btn-secondary flex-1" id="btnRotateLeft">
+                            <label class="setting-label">Rotation &amp; Flip</label>
+                            <div class="crop-transform-grid">
+                                <button type="button" class="btn btn-secondary" id="btnRotateLeft" title="Rotate 90° Left">
                                     <i data-lucide="rotate-ccw"></i><span class="rotation-label"> Left</span>
                                 </button>
-                                <button type="button" class="btn btn-secondary flex-1" id="btnRotateRight">
+                                <button type="button" class="btn btn-secondary" id="btnRotateRight" title="Rotate 90° Right">
                                     <i data-lucide="rotate-cw"></i><span class="rotation-label"> Right</span>
+                                </button>
+                                <button type="button" class="btn btn-secondary" id="btnFlipH" title="Flip Horizontal" aria-pressed="false">
+                                    <i data-lucide="flip-horizontal"></i><span class="rotation-label"> Flip H</span>
+                                </button>
+                                <button type="button" class="btn btn-secondary" id="btnFlipV" title="Flip Vertical" aria-pressed="false">
+                                    <i data-lucide="flip-vertical"></i><span class="rotation-label"> Flip V</span>
                                 </button>
                             </div>
                         </div>
@@ -494,6 +509,15 @@
 
                     <!-- Filters Panel -->
                     <div class="edit-panel" id="tab-filters">
+                        <div class="filter-presets-group">
+                            <label class="setting-label">Quick Presets</label>
+                            <div class="filter-presets-grid">
+                                <button type="button" class="filter-preset-btn" data-preset="scan">Scan B&amp;W</button>
+                                <button type="button" class="filter-preset-btn" data-preset="crisp">Crisp</button>
+                                <button type="button" class="filter-preset-btn" data-preset="warm">Warm</button>
+                                <button type="button" class="filter-preset-btn" data-preset="soft">Soft</button>
+                            </div>
+                        </div>
                         <div class="setting-group">
                             <div class="setting-label-between">
                                 <label class="setting-label">Brightness</label>
@@ -556,6 +580,63 @@
                             </div>
                         </div>
                     </div>
+
+                    <!-- Resizer Panel -->
+                    <div class="edit-panel" id="tab-resizer">
+                        <div class="resizer-mode-tabs" role="tablist" aria-label="Resize Mode">
+                            <button type="button" class="resizer-mode-btn active" data-mode="px" id="btnResizeModePx">Pixels (px)</button>
+                            <button type="button" class="resizer-mode-btn" data-mode="percent" id="btnResizeModePct">Percent (%)</button>
+                        </div>
+
+                        <div class="resizer-fields" id="resizePxGroup">
+                            <div class="resizer-inputs-grid">
+                                <div class="setting-group resizer-field">
+                                    <label class="setting-label" for="resizeWidth">Width (px)</label>
+                                    <input type="number" id="resizeWidth" class="custom-input resizer-input" min="1" max="10000" step="1" placeholder="Width">
+                                </div>
+                                <button type="button" class="btn resizer-lock-btn" id="resizeLockAspect"
+                                    title="Lock Aspect Ratio" aria-label="Lock Aspect Ratio" aria-pressed="false">
+                                    <i data-lucide="unlock"></i>
+                                </button>
+                                <div class="setting-group resizer-field">
+                                    <label class="setting-label" for="resizeHeight">Height (px)</label>
+                                    <input type="number" id="resizeHeight" class="custom-input resizer-input" min="1" max="10000" step="1" placeholder="Height">
+                                </div>
+                            </div>
+                            <div class="resizer-fit-tabs" id="resizeFitTabs" role="tablist" aria-label="Aspect Behavior">
+                                <button type="button" class="resizer-fit-btn active" data-fit="fit" id="btnResizeFit"
+                                    title="Crop edges to match custom dimensions without stretching">Fit (Crop)</button>
+                                <button type="button" class="resizer-fit-btn" data-fit="stretch" id="btnResizeStretch"
+                                    title="Stretch image to fill custom dimensions">Stretch</button>
+                            </div>
+                        </div>
+
+                        <div class="resizer-fields" id="resizePercentGroup" style="display: none;">
+                            <div class="setting-group">
+                                <div class="setting-label-between">
+                                    <label class="setting-label" for="resizePercentRange">Scale</label>
+                                    <span class="badge" id="valResizePercent">100%</span>
+                                </div>
+                                <div class="resizer-percent-row">
+                                    <input type="range" id="resizePercentRange" min="10" max="200" step="1" value="100" class="custom-slider">
+                                    <input type="number" id="resizePercentInput" class="custom-input resizer-pct-input" min="1" max="500" step="1" value="100" aria-label="Scale Percentage">
+                                </div>
+                            </div>
+                            <div class="filter-presets-grid resizer-pct-presets">
+                                <button type="button" class="filter-preset-btn resizer-pct-btn" data-pct="25">25%</button>
+                                <button type="button" class="filter-preset-btn resizer-pct-btn" data-pct="50">50%</button>
+                                <button type="button" class="filter-preset-btn resizer-pct-btn" data-pct="75">75%</button>
+                                <button type="button" class="filter-preset-btn resizer-pct-btn active" data-pct="100">100%</button>
+                            </div>
+                        </div>
+
+                        <div class="resizer-footer-row">
+                            <span class="badge resizer-output-badge" id="resizeOutputBadge">0 × 0 px</span>
+                            <button type="button" class="btn btn-secondary resizer-reset-btn" id="btnResetResize">
+                                <i data-lucide="refresh-cw"></i> Reset
+                            </button>
+                        </div>
+                    </div>
                 </div>
 
                 <div class="edit-main-area">
@@ -583,6 +664,13 @@
                                 <div class="crop-grid-line h2"></div>
                                 <div class="crop-grid-line v1"></div>
                                 <div class="crop-grid-line v2"></div>
+                            </div>
+                            <div class="resizer-fit-box" id="resizerFitOverlay" style="display: none;">
+                                <div class="crop-grid-line h1"></div>
+                                <div class="crop-grid-line h2"></div>
+                                <div class="crop-grid-line v1"></div>
+                                <div class="crop-grid-line v2"></div>
+                                <span class="resizer-fit-hint" id="resizerFitHint">Drag to choose cut area</span>
                             </div>
                             <svg id="perspectiveSvg"
                                 style="position: absolute; top: 0; left: 0; width: 100%; height: 100%; pointer-events: none; display: none; z-index: 40;">
@@ -616,7 +704,7 @@
     <canvas id="appCompressionCanvas" style="display:none;"></canvas>
 
     <!-- App JavaScript -->
-    <script type="module" src="js/app.js?v=78"></script>
+    <script type="module" src="js/app.js?v=85"></script>
 
     <!-- PWA Service Worker Registration -->
     <script>

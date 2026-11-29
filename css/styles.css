@@ -762,6 +762,46 @@ input[type="checkbox"] {
     flex-wrap: wrap;
 }
 
+.header-utility-buttons {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.35rem;
+    flex-wrap: wrap;
+}
+
+.btn-header-action {
+    background: var(--bg-control);
+    border: 1px solid var(--border-color);
+    color: var(--text-secondary);
+    font-size: 0.75rem;
+    font-weight: 600;
+    display: inline-flex;
+    align-items: center;
+    gap: 0.3rem;
+    cursor: pointer;
+    padding: 0.34rem 0.58rem;
+    border-radius: var(--radius-btn);
+    transition: color var(--transition-fast), background-color var(--transition-fast), border-color var(--transition-fast);
+}
+
+.btn-header-action:hover:not(:disabled) {
+    background-color: var(--bg-control-hover);
+    color: var(--text-primary);
+    border-color: var(--border-strong);
+}
+
+.btn-header-action:disabled {
+    opacity: 0.4;
+    cursor: not-allowed;
+}
+
+.btn-header-action i,
+.btn-header-action svg {
+    width: 13px;
+    height: 13px;
+    flex-shrink: 0;
+}
+
 .total-estimate-size-container {
     display: inline-flex;
     align-items: center;
@@ -1645,7 +1685,7 @@ input[type="checkbox"] {
 }
 
 .edit-modal-card {
-    max-width: 920px;
+    max-width: 980px;
     width: 100%;
     max-height: 90vh;
     max-height: 90dvh;
@@ -1687,39 +1727,50 @@ input[type="checkbox"] {
 }
 
 .edit-sidebar {
-    width: 220px;
+    width: auto;
+    flex-shrink: 0;
     display: flex;
-    flex-direction: column;
-    gap: 0.75rem;
+    flex-direction: row;
+    align-items: stretch;
+    gap: 0.85rem;
     border-right: 1px solid var(--border-color);
     padding-right: 0.85rem;
 }
 
 .edit-tabs {
+    width: 84px;
+    flex-shrink: 0;
     display: flex;
     flex-direction: column;
-    gap: 0.3rem;
+    gap: 0.4rem;
+    border-right: 1px solid var(--border-color);
+    padding-right: 0.75rem;
 }
 
 .edit-tab-btn {
     background: transparent;
     border: 1px solid transparent;
-    padding: 0.6rem 0.85rem;
-    text-align: left;
+    padding: 0.65rem 0.35rem;
+    text-align: center;
     color: var(--text-secondary);
-    border-radius: var(--radius-sm);
+    border-radius: var(--radius-md);
     cursor: pointer;
     display: flex;
+    flex-direction: column;
     align-items: center;
-    gap: 0.6rem;
+    justify-content: center;
+    gap: 0.3rem;
     font-weight: 500;
-    font-size: 0.86rem;
+    font-size: 0.76rem;
+    line-height: 1.15;
     transition: background-color var(--transition-fast), color var(--transition-fast);
 }
 
-.edit-tab-btn i {
-    width: 16px;
-    height: 16px;
+.edit-tab-btn i,
+.edit-tab-btn svg {
+    width: 17px;
+    height: 17px;
+    flex-shrink: 0;
 }
 
 .edit-tab-btn:hover {
@@ -1738,10 +1789,235 @@ input[type="checkbox"] {
     display: none;
     flex-direction: column;
     gap: 1.15rem;
+    width: 215px;
+    flex-shrink: 0;
+    padding-top: 0.1rem;
 }
 
 .edit-panel.active {
     display: flex;
+}
+
+.filter-presets-group {
+    display: flex;
+    flex-direction: column;
+    gap: 0.4rem;
+}
+
+.filter-presets-grid {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 0.35rem;
+}
+
+.filter-preset-btn {
+    background: var(--bg-control);
+    border: 1px solid var(--border-color);
+    color: var(--text-secondary);
+    border-radius: var(--radius-sm);
+    padding: 0.38rem 0.4rem;
+    font-size: 0.72rem;
+    font-weight: 600;
+    text-align: center;
+    cursor: pointer;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    transition: background-color var(--transition-fast), color var(--transition-fast), border-color var(--transition-fast);
+}
+
+.filter-preset-btn:hover {
+    background-color: var(--bg-control-hover);
+    color: var(--text-primary);
+}
+
+.filter-preset-btn.active {
+    background: var(--accent-soft);
+    border-color: var(--accent-border);
+    color: var(--accent-text);
+}
+
+.resizer-mode-tabs {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 0.25rem;
+    padding: 0.2rem;
+    background: var(--bg-control-muted);
+    border: 1px solid var(--border-color);
+    border-radius: var(--radius-sm);
+}
+
+.resizer-mode-btn {
+    background: transparent;
+    border: 1px solid transparent;
+    color: var(--text-secondary);
+    border-radius: calc(var(--radius-sm) - 2px);
+    padding: 0.36rem 0.3rem;
+    font-size: 0.72rem;
+    font-weight: 600;
+    cursor: pointer;
+    white-space: nowrap;
+    transition: background-color var(--transition-fast), color var(--transition-fast);
+}
+
+.resizer-mode-btn:hover {
+    color: var(--text-primary);
+}
+
+.resizer-mode-btn.active {
+    background: var(--bg-card);
+    color: var(--text-primary);
+    border-color: var(--border-color);
+}
+
+.resizer-fields {
+    display: flex;
+    flex-direction: column;
+    gap: 0.75rem;
+}
+
+.resizer-inputs-grid {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr);
+    align-items: end;
+    gap: 0.35rem;
+}
+
+.resizer-field {
+    min-width: 0;
+}
+
+.custom-input.resizer-input,
+.custom-input.resizer-pct-input {
+    width: 100%;
+    padding: 0.42rem 0.55rem;
+    font-size: 0.8rem;
+}
+
+.resizer-lock-btn {
+    width: 30px;
+    height: 32px;
+    padding: 0 !important;
+    background: var(--bg-control);
+    border: 1px solid var(--border-color);
+    color: var(--text-secondary);
+    border-radius: var(--radius-sm);
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    flex-shrink: 0;
+    cursor: pointer;
+    transition: background-color var(--transition-fast), border-color var(--transition-fast), color var(--transition-fast);
+}
+
+.resizer-lock-btn:hover {
+    background-color: var(--bg-control-hover);
+    color: var(--text-primary);
+}
+
+.resizer-lock-btn.active {
+    background: var(--accent-soft);
+    border-color: var(--accent-border);
+    color: var(--accent-text);
+}
+
+.resizer-lock-btn i,
+.resizer-lock-btn svg {
+    width: 14px;
+    height: 14px;
+}
+
+.resizer-fit-tabs {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 0.25rem;
+    padding: 0.2rem;
+    background: var(--bg-control-muted);
+    border: 1px solid var(--border-color);
+    border-radius: var(--radius-sm);
+}
+
+.resizer-fit-btn {
+    background: transparent;
+    border: 1px solid transparent;
+    color: var(--text-secondary);
+    border-radius: calc(var(--radius-sm) - 2px);
+    padding: 0.34rem 0.3rem;
+    font-size: 0.72rem;
+    font-weight: 600;
+    cursor: pointer;
+    white-space: nowrap;
+    transition: background-color var(--transition-fast), color var(--transition-fast), border-color var(--transition-fast);
+}
+
+.resizer-fit-btn:hover {
+    color: var(--text-primary);
+}
+
+.resizer-fit-btn.active {
+    background: var(--accent-soft);
+    border-color: var(--accent-border);
+    color: var(--accent-text);
+}
+
+.resizer-percent-row {
+    display: flex;
+    align-items: center;
+    gap: 0.5rem;
+}
+
+.resizer-percent-row .custom-slider {
+    flex: 1 1 auto;
+    width: auto;
+    min-width: 0;
+}
+
+.custom-input.resizer-pct-input {
+    width: 58px;
+    flex: 0 0 58px;
+    padding: 0.36rem 0.35rem;
+    text-align: center;
+}
+
+.resizer-footer-row {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 0.5rem;
+    margin-top: auto;
+    padding-top: 0.35rem;
+    border-top: 1px solid var(--border-color);
+}
+
+.resizer-output-badge {
+    font-size: 0.7rem;
+    padding: 0.24rem 0.45rem;
+    background: var(--bg-badge);
+    color: var(--text-primary);
+    white-space: nowrap;
+}
+
+.resizer-reset-btn {
+    padding: 0.34rem 0.6rem !important;
+    font-size: 0.74rem !important;
+    gap: 0.3rem;
+}
+
+.crop-transform-grid {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 0.45rem;
+}
+
+.crop-transform-grid .btn {
+    padding: 0.45rem 0.4rem;
+    font-size: 0.78rem;
+}
+
+.crop-transform-grid .btn.active {
+    background: var(--accent-soft);
+    border-color: var(--accent-border);
+    color: var(--accent-text);
 }
 
 .edit-main-area {
@@ -1792,6 +2068,54 @@ input[type="checkbox"] {
     border-radius: var(--radius-sm);
     display: block;
     margin: 0 auto;
+}
+
+.crop-modal-overlay:not(.is-crop-tab) .crop-box,
+.crop-modal-overlay:not(.is-crop-tab) #perspectiveSvg,
+.crop-modal-overlay:not(.is-crop-tab) #perspectiveHandles {
+    display: none !important;
+    pointer-events: none !important;
+}
+
+.crop-modal-overlay.is-stretch-preview #cropSourceImage {
+    width: 100% !important;
+    height: 100% !important;
+    max-width: 100% !important;
+    max-height: 100% !important;
+    object-fit: fill !important;
+}
+
+.resizer-fit-box {
+    position: absolute;
+    border: 1.5px solid var(--accent-solid);
+    box-shadow: 0 0 0 9999px rgba(0, 0, 0, 0.68);
+    cursor: grab;
+    box-sizing: border-box;
+    z-index: 55;
+    touch-action: none;
+    overflow: hidden;
+}
+
+.resizer-fit-box:active {
+    cursor: grabbing;
+}
+
+.resizer-fit-hint {
+    position: absolute;
+    left: 50%;
+    top: 50%;
+    transform: translate(-50%, -50%);
+    padding: 0.22rem 0.55rem;
+    border-radius: var(--radius-pill);
+    background: rgba(15, 23, 42, 0.82);
+    border: 1px solid rgba(255, 255, 255, 0.22);
+    color: #ffffff;
+    font-size: 0.68rem;
+    font-weight: 600;
+    line-height: 1.2;
+    white-space: nowrap;
+    pointer-events: none;
+    user-select: none;
 }
 
 /* Crisp Pro Darkroom Crop Frame */
@@ -2196,6 +2520,23 @@ input[type="checkbox"] {
     .header-actions-group {
         width: 100%;
         justify-content: space-between;
+        gap: 0.45rem;
+    }
+
+    .header-utility-buttons {
+        gap: 0.25rem;
+        margin-left: auto;
+    }
+
+    .btn-header-action {
+        width: 28px;
+        height: 28px;
+        padding: 0;
+        justify-content: center;
+    }
+
+    .btn-header-action .btn-header-label {
+        display: none;
     }
 
     .list-card .header-title-group h2 {
@@ -2204,8 +2545,24 @@ input[type="checkbox"] {
 
     .btn-clear-all {
         flex-shrink: 0;
-        padding: 0.35rem 0.45rem;
-        font-size: 0.72rem;
+        padding: 0.32rem 0.45rem;
+        font-size: 0.7rem;
+    }
+
+    .node-meta {
+        flex-wrap: wrap;
+        justify-content: flex-start;
+        gap: 0.25rem 0.4rem;
+    }
+
+    .node-action-buttons {
+        flex-wrap: wrap;
+        gap: 0.3rem;
+    }
+
+    .node-action-buttons .btn-crop-node:not(.btn-crop-node-reset) {
+        flex: 1 1 auto;
+        padding: 0.2rem 0.5rem !important;
     }
 
     .tab-selector {
@@ -2353,20 +2710,19 @@ input[type="checkbox"] {
     }
 
     .edit-modal-card .crop-workspace {
-        height: 100% !important;
-        max-width: calc(100vw - 20px);
-        max-height: 100% !important;
-        width: fit-content !important;
-        display: flex;
-        align-items: center;
-        justify-content: center;
+        position: relative;
+        max-width: 100%;
+        max-height: 100%;
+        display: inline-block;
+        margin: auto;
     }
 
     .edit-modal-card #cropSourceImage {
         width: auto;
-        height: 100%;
+        height: auto;
         max-width: calc(100vw - 20px);
-        max-height: 100%;
+        max-height: calc(100vh - 140px);
+        max-height: calc(100dvh - 140px);
     }
 
     .edit-modal-card .crop-actions {
@@ -2396,11 +2752,12 @@ input[type="checkbox"] {
         bottom: 0;
         width: 100%;
         display: grid;
-        grid-template-columns: repeat(3, minmax(0, 1fr));
+        grid-template-columns: repeat(4, minmax(0, 1fr));
         height: 58px;
         border-top: 0;
+        border-right: 0;
         overflow: visible;
-        padding: 0.25rem;
+        padding: 0.25rem max(0.25rem, calc((100% - 540px) / 2));
         gap: 0.25rem;
     }
 
@@ -2438,9 +2795,10 @@ input[type="checkbox"] {
         color: var(--accent-text);
     }
 
+    .edit-modal-card .edit-sidebar:not(.controls-open) .edit-panel,
     .edit-modal-card .edit-sidebar:not(.controls-open) .edit-panel.active,
     .edit-modal-card .edit-panel:not(.active) {
-        display: none;
+        display: none !important;
     }
 
     .edit-modal-card .edit-sidebar.controls-open {
@@ -2460,7 +2818,7 @@ input[type="checkbox"] {
         display: flex;
         flex-direction: column;
         gap: 0.55rem;
-        padding: 0.55rem 0.75rem 0.65rem 0.75rem;
+        padding: 0.55rem max(0.75rem, calc((100% - 540px) / 2)) 0.65rem max(0.75rem, calc((100% - 540px) / 2));
         background: var(--bg-card);
         border-top: 1px solid var(--border-color);
         box-shadow: var(--card-shadow);
@@ -2472,7 +2830,7 @@ input[type="checkbox"] {
         margin-bottom: 0 !important;
     }
 
-    .edit-modal-card .edit-panel.active#tab-layout {
+    .edit-modal-card .edit-sidebar.controls-open .edit-panel.active#tab-layout {
         display: grid !important;
         grid-template-columns: repeat(2, minmax(0, 1fr));
         grid-auto-rows: minmax(0, auto);
@@ -2498,12 +2856,18 @@ input[type="checkbox"] {
         white-space: nowrap;
     }
 
+    .edit-modal-card .edit-panel.active#tab-layout .select-wrapper,
+    .edit-modal-card .edit-panel.active#tab-crop .select-wrapper {
+        width: 100%;
+        max-width: 240px;
+    }
+
     .edit-modal-card .edit-panel.active#tab-layout .custom-select,
     .edit-modal-card .edit-panel.active#tab-crop .custom-select {
-        height: 38px;
-        min-height: 38px;
-        max-height: 38px;
-        padding: 0.45rem 2.1rem 0.45rem 0.65rem;
+        height: 36px;
+        min-height: 36px;
+        max-height: 36px;
+        padding: 0.35rem 2rem 0.35rem 0.6rem;
         font-size: 0.75rem;
         -webkit-appearance: none !important;
         -moz-appearance: none !important;
@@ -2516,10 +2880,28 @@ input[type="checkbox"] {
         line-height: 1.25;
     }
 
-    .edit-modal-card .edit-panel.active#tab-filters {
+    .edit-modal-card .edit-sidebar.controls-open .edit-panel.active#tab-filters {
         display: grid !important;
         grid-template-columns: repeat(2, minmax(0, 1fr));
         gap: 0.45rem 0.65rem;
+    }
+
+    .edit-modal-card .edit-panel.active#tab-filters .filter-presets-group {
+        grid-column: 1 / -1;
+    }
+
+    .edit-modal-card .edit-panel.active#tab-filters .filter-presets-group .setting-label {
+        display: none;
+    }
+
+    .edit-modal-card .edit-panel.active#tab-filters .filter-presets-grid {
+        grid-template-columns: repeat(4, minmax(0, 1fr));
+        gap: 0.3rem;
+    }
+
+    .edit-modal-card .edit-panel.active#tab-filters .filter-preset-btn {
+        padding: 0.3rem 0.25rem;
+        font-size: 0.68rem;
     }
 
     .edit-modal-card .edit-panel.active#tab-filters .btn {
@@ -2527,14 +2909,15 @@ input[type="checkbox"] {
         padding: 0.45rem;
     }
 
-    .edit-modal-card.controls-open #cropSourceImage {
+    .crop-modal-overlay.controls-open .edit-modal-card #cropSourceImage {
         width: auto;
-        height: 100%;
+        height: auto;
         max-width: calc(100vw - 20px);
-        max-height: 100%;
+        max-height: calc(100vh - 304px);
+        max-height: calc(100dvh - 304px);
     }
 
-    .edit-modal-card .edit-panel.active#tab-crop {
+    .edit-modal-card .edit-sidebar.controls-open .edit-panel.active#tab-crop {
         display: grid !important;
         grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
         grid-template-rows: auto auto;
@@ -2555,20 +2938,100 @@ input[type="checkbox"] {
         min-width: 0;
     }
 
-    .edit-modal-card .edit-panel.active#tab-crop .setting-group:nth-child(3)>div:last-child {
+    .edit-modal-card .edit-panel.active#tab-crop .setting-group:nth-child(3) .crop-transform-grid {
         display: grid;
-        grid-template-columns: repeat(2, minmax(0, 1fr));
-        gap: 0.35rem;
+        grid-template-columns: repeat(4, minmax(0, 1fr));
+        gap: 0.25rem;
     }
 
     .edit-modal-card .edit-panel.active#tab-crop .setting-group:nth-child(3) .btn {
         width: 100%;
-        padding: 0.45rem 0.25rem;
+        padding: 0.42rem 0.2rem;
         font-size: 0.72rem;
     }
 
     .edit-modal-card .edit-panel.active#tab-crop .rotation-label {
         display: none;
+    }
+
+    .edit-modal-card .edit-sidebar.controls-open .edit-panel.active#tab-resizer {
+        display: flex !important;
+        flex-direction: column;
+        gap: 0.32rem;
+        padding: 0.45rem max(0.75rem, calc((100% - 540px) / 2)) !important;
+        height: 164px;
+        max-height: 164px;
+        overflow-y: auto;
+    }
+
+    .edit-modal-card .edit-panel.active#tab-resizer .resizer-mode-btn {
+        padding: 0.24rem 0.3rem;
+        font-size: 0.7rem;
+    }
+
+    .edit-modal-card .edit-panel.active#tab-resizer .resizer-fields {
+        gap: 0.25rem;
+    }
+
+    .edit-modal-card .edit-panel.active#tab-resizer .resizer-inputs-grid {
+        gap: 0.35rem;
+    }
+
+    .edit-modal-card .edit-panel.active#tab-resizer .resizer-lock-btn {
+        width: 28px;
+        height: 28px;
+    }
+
+    .edit-modal-card .edit-panel.active#tab-resizer .resizer-fit-btn {
+        padding: 0.22rem 0.3rem;
+        font-size: 0.68rem;
+    }
+
+    .edit-modal-card .edit-panel.active#tab-resizer .resizer-field {
+        gap: 0.15rem;
+    }
+
+    .edit-modal-card .edit-panel.active#tab-resizer .setting-label {
+        font-size: 0.66rem;
+        margin-bottom: 0;
+        line-height: 1.1;
+    }
+
+    .edit-modal-card .edit-panel.active#tab-resizer .resizer-input,
+    .edit-modal-card .edit-panel.active#tab-resizer .resizer-pct-input {
+        height: 28px;
+        padding: 0.24rem 0.42rem;
+        font-size: 0.72rem;
+    }
+
+    .edit-modal-card .edit-panel.active#tab-resizer .custom-input.resizer-pct-input {
+        width: 54px;
+        flex: 0 0 54px;
+        padding: 0.24rem 0.25rem;
+    }
+
+    .edit-modal-card .edit-panel.active#tab-resizer .resizer-lock-row {
+        font-size: 0.7rem;
+        line-height: 1.15;
+    }
+
+    .edit-modal-card .edit-panel.active#tab-resizer .resizer-pct-presets {
+        grid-template-columns: repeat(4, minmax(0, 1fr));
+        gap: 0.3rem;
+    }
+
+    .edit-modal-card .edit-panel.active#tab-resizer .resizer-pct-btn {
+        padding: 0.22rem 0.25rem;
+        font-size: 0.68rem;
+    }
+
+    .edit-modal-card .edit-panel.active#tab-resizer .resizer-footer-row {
+        padding-top: 0.2rem;
+    }
+
+    .edit-modal-card .edit-panel.active#tab-resizer .resizer-reset-btn {
+        padding: 0.22rem 0.5rem !important;
+        font-size: 0.7rem !important;
     }
 
     .edit-modal-card .setting-label,
