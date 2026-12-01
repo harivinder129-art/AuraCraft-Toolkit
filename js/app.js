@@ -1081,6 +1081,9 @@ async function createMicroThumbnail(blob, maxSize = 160) {
 }
 
 let _nativeHeicSupported = null;
+let _webcodecsHeicSupported = null;
+const _unsupportedHevcCodecs = new Set();
+let _webcodecsSupportProbePromise = null;
 const _loadedFallbackScripts = new Map();
 
 function loadScriptOnce(src) {
@@ -1102,15 +1105,241 @@ function loadScriptOnce(src) {
     return promise;
 }
 
-// Dynamic Multi-Threaded HEIC Worker Pool
-// Supports minimum 2 parallel conversions on both PC & Mobile, scaling up to hardware power
+/**
+ * Shared canvas helper for Tier 0 (Native) and Tier 0.5 (WebCodecs) ImageBitmap results.
+ */
+async function encodeImageBitmapToJpegAndThumb(bmp, quality = 0.85) {
+    const w = bmp.width;
+    const h = bmp.height;
+    let oc = null;
+    let tc = null;
+    try {
+        oc = typeof OffscreenCanvas !== 'undefined'
+            ? new OffscreenCanvas(w, h)
+            : document.createElement('canvas');
+        oc.width = w;
+        oc.height = h;
+        const ctx = oc.getContext('2d', { willReadFrequently: true }) || oc.getContext('2d');
+        ctx.drawImage(bmp, 0, 0);
+
+        let thumbPromise = Promise.resolve(null);
+        try {
+            const scale = Math.min(1, 160 / Math.max(w, h));
+            const tw = Math.max(1, Math.round(w * scale));
+            const th = Math.max(1, Math.round(h * scale));
+            tc = typeof OffscreenCanvas !== 'undefined' ? new OffscreenCanvas(tw, th) : document.createElement('canvas');
+            tc.width = tw;
+            tc.height = th;
+            const tctx = tc.getContext('2d', { willReadFrequently: true }) || tc.getContext('2d');
+            tctx.drawImage(oc, 0, 0, tw, th);
+            if (tc.convertToBlob) {
+                thumbPromise = tc.convertToBlob({ type: 'image/jpeg', quality: 0.75 }).catch(() => null);
+            } else if (tc.toBlob) {
+                thumbPromise = new Promise(r => tc.toBlob(r, 'image/jpeg', 0.75));
+            }
+        } catch (_) { }
+
+        const fullPromise = oc.convertToBlob
+            ? oc.convertToBlob({ type: 'image/jpeg', quality })
+            : (oc.toBlob ? new Promise(r => oc.toBlob(r, 'image/jpeg', quality)) : Promise.resolve(null));
+
+        const [blob, thumbBlob] = await Promise.all([fullPromise, thumbPromise]);
+        return { blob, thumbBlob: thumbBlob || null, width: w, height: h };
+    } finally {
+        if (tc) { try { tc.width = 0; tc.height = 0; } catch (_) { } }
+        if (oc) { try { oc.width = 0; oc.height = 0; } catch (_) { } }
+    }
+}
+
+// Shared WebAssembly.Module cache (compiled once per session, shared across all workers)
+let _sharedHeicWasmPromise = null;
+
+function supportsWasmSimdMemory64() {
+    try {
+        if (typeof WebAssembly === 'undefined' || typeof WebAssembly.validate !== 'function') {
+            return false;
+        }
+        const simdProbe = new Uint8Array([0, 97, 115, 109, 1, 0, 0, 0, 1, 5, 1, 96, 0, 1, 123, 3, 2, 1, 0, 10, 10, 1, 8, 0, 65, 0, 253, 15, 253, 98, 11]);
+        if (!WebAssembly.validate(simdProbe)) {
+            return false;
+        }
+        // heic-simd-dec.wasm uses Memory64 (address: 'i64'); verify engine support before compiling
+        new WebAssembly.Memory({ initial: 1n, maximum: 1n, address: 'i64' });
+        return true;
+    } catch (_) {
+        return false;
+    }
+}
+
+async function compileSharedWasmFromUrl(url) {
+    const response = await fetch(url, { credentials: 'same-origin' });
+    if (!response.ok) {
+        throw new Error(`Failed to fetch WASM binary (${response.status}): ${url}`);
+    }
+    if (typeof WebAssembly.compileStreaming === 'function') {
+        try {
+            return await WebAssembly.compileStreaming(response.clone());
+        } catch (_) {
+            // Fall back to ArrayBuffer compile when server does not send application/wasm
+        }
+    }
+    const bytes = await response.arrayBuffer();
+    return await WebAssembly.compile(bytes);
+}
+
+function getSharedHeicWasmSpec() {
+    if (_sharedHeicWasmPromise) {
+        return _sharedHeicWasmPromise;
+    }
+
+    _sharedHeicWasmPromise = (async () => {
+        if (typeof location !== 'undefined' && location.protocol === 'file:') {
+            throw new Error('WASM fetch is restricted under file:// origin');
+        }
+
+        if (supportsWasmSimdMemory64()) {
+            try {
+                const wasmModule = await compileSharedWasmFromUrl('lib/heic-simd-dec.wasm?v=63');
+                return { codecKind: 'simd', wasmModule };
+            } catch (simdErr) {
+                console.warn('[HEIC] WASM SIMD module load failed, falling back to 32-bit libheif.wasm:', simdErr);
+            }
+        }
+
+        const wasmModule = await compileSharedWasmFromUrl('lib/libheif.wasm?v=63');
+        return { codecKind: 'libheif', wasmModule };
+    })().catch((err) => {
+        _sharedHeicWasmPromise = null;
+        throw err;
+    });
+
+    return _sharedHeicWasmPromise;
+}
+
+// Tier 0.5: WebCodecs VideoDecoder (hardware-accelerated HEVC on iGPU/GPU media engines)
+let _webcodecsActiveCount = 0;
+const _webcodecsWaitQueue = [];
+
+function acquireWebCodecsSlot() {
+    const maxSlots = Math.min(3, getTrueHardwarePowerForHeic());
+    if (_webcodecsActiveCount < maxSlots) {
+        _webcodecsActiveCount++;
+        return Promise.resolve();
+    }
+    return new Promise(resolve => _webcodecsWaitQueue.push(resolve));
+}
+
+function releaseWebCodecsSlot() {
+    _webcodecsActiveCount = Math.max(0, _webcodecsActiveCount - 1);
+    if (_webcodecsWaitQueue.length > 0) {
+        _webcodecsActiveCount++;
+        const next = _webcodecsWaitQueue.shift();
+        next();
+    }
+}
+
+function isWebCodecsRuntimeAvailable() {
+    return typeof VideoDecoder === 'function' &&
+        typeof EncodedVideoChunk === 'function' &&
+        typeof OffscreenCanvas !== 'undefined' &&
+        typeof createImageBitmap === 'function';
+}
+
+async function ensureHeicWebCodecsLoaded() {
+    if (typeof window !== 'undefined' && window.HeicDecoder && typeof window.HeicDecoder.decodeHeic === 'function') {
+        return window.HeicDecoder;
+    }
+    await loadScriptOnce('lib/heic-webcodecs.js?v=63');
+    const api = (typeof window !== 'undefined' && window.HeicDecoder) || (typeof HeicDecoder !== 'undefined' ? HeicDecoder : null);
+    if (!api || typeof api.decodeHeic !== 'function') {
+        throw new Error('HeicDecoder WebCodecs parser unavailable');
+    }
+    return api;
+}
+
+async function probeHardwareHeicSupportOnce() {
+    if (_nativeHeicSupported === true) {
+        return { native: true, webcodecs: Boolean(_webcodecsHeicSupported) };
+    }
+    if (_webcodecsHeicSupported === false && _nativeHeicSupported === false) {
+        return { native: false, webcodecs: false };
+    }
+    if (!_webcodecsSupportProbePromise) {
+        _webcodecsSupportProbePromise = (async () => {
+            try {
+                const api = await ensureHeicWebCodecsLoaded();
+                const report = await api.probeSupport();
+                const nativeOk = Boolean(report && report.native);
+                const wcOk = Boolean(report && report.webcodecs);
+                if (nativeOk) _nativeHeicSupported = true;
+                if (wcOk) _webcodecsHeicSupported = true;
+                return { native: nativeOk, webcodecs: wcOk };
+            } catch (_) {
+                return { native: false, webcodecs: false };
+            }
+        })();
+    }
+    return _webcodecsSupportProbePromise;
+}
+
+async function decodeHeicWithWebCodecs(bytes, quality = 0.85) {
+    if (!isWebCodecsRuntimeAvailable() || _webcodecsHeicSupported === false) {
+        return null;
+    }
+
+    const api = await ensureHeicWebCodecsLoaded();
+    let plan = null;
+    let primaryCodec = null;
+    try {
+        plan = api.planDecode(bytes);
+        primaryCodec = plan && plan.tileGroups && plan.tileGroups[0] ? plan.tileGroups[0].codec : null;
+    } catch (_) {
+        return null;
+    }
+
+    if (primaryCodec && _unsupportedHevcCodecs.has(primaryCodec)) {
+        return null;
+    }
+
+    await acquireWebCodecsSlot();
+    let decoded = null;
+    try {
+        decoded = await api.decodeHeic(bytes, {
+            strategy: 'webcodecs',
+            colorSpace: 'srgb'
+        });
+        if (!decoded || !decoded.image) {
+            return null;
+        }
+        _webcodecsHeicSupported = true;
+        return await encodeImageBitmapToJpegAndThumb(decoded.image, quality);
+    } catch (err) {
+        const msg = err && err.message ? err.message : String(err);
+        if (primaryCodec && (msg.includes('No HEVC decoder configuration') || msg.includes('VideoDecoder'))) {
+            _unsupportedHevcCodecs.add(primaryCodec);
+        }
+        const probe = await probeHardwareHeicSupportOnce();
+        if (!probe.webcodecs && msg.includes('No HEVC decoder configuration')) {
+            _webcodecsHeicSupported = false;
+        }
+        return null;
+    } finally {
+        if (decoded && decoded.image) {
+            try { decoded.image.close(); } catch (_) { }
+        }
+        releaseWebCodecsSlot();
+    }
+}
+
+// Dynamic Multi-Threaded HEIC Worker Pool with Shared WebAssembly.Module
 class HeicWorkerItem {
     constructor() {
-        this.worker = new Worker('lib/heic-worker.js?v=62');
+        this.worker = new Worker('lib/heic-worker.js?v=64');
         this.busy = false;
         this.currentResolve = null;
         this.currentReject = null;
         this.currentTimeout = null;
+        this._sentCodecKinds = new Set();
 
         this.worker.onmessage = (e) => {
             const data = e.data;
@@ -1160,9 +1389,25 @@ class HeicWorkerItem {
         };
     }
 
-    warmup() {
+    warmup(spec) {
         try {
-            this.worker.postMessage({ type: 'warmup' });
+            if (spec && spec.wasmModule && !this._sentCodecKinds.has(spec.codecKind)) {
+                try {
+                    this.worker.postMessage({
+                        type: 'warmup',
+                        codecKind: spec.codecKind,
+                        wasmModule: spec.wasmModule
+                    });
+                    this._sentCodecKinds.add(spec.codecKind);
+                    return;
+                } catch (_) {
+                    // Structured clone fallback below
+                }
+            }
+            this.worker.postMessage({
+                type: 'warmup',
+                codecKind: spec ? spec.codecKind : 'simd'
+            });
         } catch (_) { }
     }
 
@@ -1190,12 +1435,31 @@ class HeicWorkerItem {
             }
         }, 45000);
 
-        this.worker.postMessage({
+        const payload = {
             id: job.id,
             buffer: job.buffer,
             quality: job.quality,
-            generateThumb: true
-        }, [job.buffer]);
+            generateThumb: true,
+            codecKind: job.codecKind || 'simd'
+        };
+
+        if (job.wasmModule && !this._sentCodecKinds.has(payload.codecKind)) {
+            payload.wasmModule = job.wasmModule;
+        }
+
+        try {
+            this.worker.postMessage(payload, [job.buffer]);
+            if (payload.wasmModule) {
+                this._sentCodecKinds.add(payload.codecKind);
+            }
+        } catch (postErr) {
+            if (payload.wasmModule) {
+                delete payload.wasmModule;
+                this.worker.postMessage(payload, [job.buffer]);
+            } else {
+                throw postErr;
+            }
+        }
     }
 }
 
@@ -1207,7 +1471,7 @@ let _heicWorkerMsgId = 0;
 /**
  * Evaluates real hardware power for heavy HEIC conversion.
  * Balances CPU cores AND device RAM (navigator.deviceMemory) to prevent out-of-memory crashes.
- * Guarantees minimum 2 parallel conversions on both PC & Mobile, scaling up only when RAM and thermals allow.
+ * Caps mobile at 2-3 workers to avoid OOM crashes; scales up to 8 on multi-core desktops.
  */
 function getTrueHardwarePowerForHeic() {
     const cores = (typeof navigator !== 'undefined' && navigator.hardwareConcurrency) || 4;
@@ -1219,11 +1483,11 @@ function getTrueHardwarePowerForHeic() {
     if (isMobile) {
         // Mobile tab memory limits are strictly capped (~800MB - 1GB).
         // Only high-end flagship phones (8+ cores AND 6GB+ RAM) can safely run 3 HEIC decodes.
-        // Budget 8-core phones with low RAM (<=4GB) are capped at 2 parallel to prevent OOM tab crash.
+        // Budget/mid phones with <=4GB RAM are capped at 2 parallel to prevent OOM tab crash.
         if (cores >= 8 && ram >= 6) {
-            safePower = 5;
+            safePower = 3;
         } else {
-            safePower = 4;
+            safePower = 2;
         }
     } else {
         // Desktop / Laptop PCs with high RAM and active cooling
@@ -1241,10 +1505,6 @@ function getTrueHardwarePowerForHeic() {
     }
 
     return safePower;
-}
-
-function getMaxHeicWorkers() {
-    return getTrueHardwarePowerForHeic();
 }
 
 function terminateIdleHeicWorkers(keepCount = 0) {
@@ -1282,16 +1542,31 @@ function scheduleHeicPoolCleanup() {
     }, firstDelay);
 }
 
-function prewarmHeicWorker(targetCount = 2) {
+async function prewarmHeicWorker(targetCount = 2) {
     try {
+        if (typeof location !== 'undefined' && location.protocol === 'file:') {
+            return;
+        }
+        // Skip WASM prewarming when hardware decoding (Tier 0 / Tier 0.5) is available
+        if (_nativeHeicSupported === true || _webcodecsHeicSupported === true) {
+            return;
+        }
+        if (_nativeHeicSupported === null || _webcodecsHeicSupported === null) {
+            const probe = await probeHardwareHeicSupportOnce();
+            if (probe.native || probe.webcodecs) {
+                return;
+            }
+        }
+
+        const spec = await getSharedHeicWasmSpec().catch(() => null);
         if (_heicPoolIdleTimer) {
             clearTimeout(_heicPoolIdleTimer);
             _heicPoolIdleTimer = null;
         }
-        const target = Math.min(Math.max(1, targetCount), getMaxHeicWorkers());
+        const target = Math.min(Math.max(1, targetCount), getTrueHardwarePowerForHeic());
         while (_heicWorkers.length < target) {
             const item = new HeicWorkerItem();
-            item.warmup();
+            item.warmup(spec);
             _heicWorkers.push(item);
         }
         scheduleHeicPoolCleanup();
@@ -1311,9 +1586,8 @@ function processNextHeicJob() {
 
     let idleWorker = _heicWorkers.find(w => !w.busy);
 
-    if (!idleWorker && _heicWorkers.length < getMaxHeicWorkers()) {
+    if (!idleWorker && _heicWorkers.length < getTrueHardwarePowerForHeic()) {
         idleWorker = new HeicWorkerItem();
-        idleWorker.warmup();
         _heicWorkers.push(idleWorker);
     }
 
@@ -1324,26 +1598,29 @@ function processNextHeicJob() {
 }
 
 /**
- * Fast WebAssembly HEIC/HEIF Decoder via Dedicated Web Worker Pool
- * Minimum 2 parallel decoders in PC & Mobile, scaling up to hardware power.
+ * Fast WebAssembly HEIC/HEIF Decoder via Dedicated Web Worker Pool + Shared WebAssembly.Module
  */
-function decodeHeicWithWasmWorker(file, quality = 0.82) {
+function decodeHeicWithWasmWorker(file, quality = 0.82, preloadedBuffer = null) {
     return new Promise(async (resolve, reject) => {
         try {
-            const buffer = await file.arrayBuffer();
+            const spec = await getSharedHeicWasmSpec();
+            const buffer = preloadedBuffer || await file.arrayBuffer();
             const msgId = ++_heicWorkerMsgId;
 
             _heicJobQueue.push({
                 id: msgId,
                 buffer,
                 quality,
+                codecKind: spec.codecKind,
+                wasmModule: spec.wasmModule,
                 resolve: async (data) => {
                     if (data.blob) {
                         return resolve({
                             blob: data.blob,
                             thumbBlob: data.thumbBlob || null,
                             width: data.width,
-                            height: data.height
+                            height: data.height,
+                            codec: data.codec || spec.codecKind
                         });
                     }
 
@@ -1377,8 +1654,17 @@ function decodeHeicWithWasmWorker(file, quality = 0.82) {
                             canvas.toBlob((blob) => {
                                 canvas.width = 0;
                                 canvas.height = 0;
-                                if (blob) resolve({ blob, thumbBlob, width: data.width, height: data.height });
-                                else reject(new Error('Canvas toBlob failed'));
+                                if (blob) {
+                                    resolve({
+                                        blob,
+                                        thumbBlob,
+                                        width: data.width,
+                                        height: data.height,
+                                        codec: data.codec || spec.codecKind
+                                    });
+                                } else {
+                                    reject(new Error('Canvas toBlob failed'));
+                                }
                             }, 'image/jpeg', quality);
                         } catch (canvasErr) {
                             canvas.width = 0;
@@ -1405,18 +1691,100 @@ function decodeHeicWithWasmWorker(file, quality = 0.82) {
  */
 let _mainThreadWasmLock = Promise.resolve();
 let _mainThreadLibheif = null;
+let _mainThreadSimd = null;
+
+async function decodePixelsOnDomCanvas(clampedData, width, height, quality) {
+    const canvas = document.createElement('canvas');
+    canvas.width = width;
+    canvas.height = height;
+    try {
+        const ctx = canvas.getContext('2d');
+        const imgData = new ImageData(clampedData, width, height);
+        ctx.putImageData(imgData, 0, 0);
+
+        let thumbBlob = null;
+        try {
+            const scale = Math.min(1, 160 / Math.max(width, height));
+            const tw = Math.max(1, Math.round(width * scale));
+            const th = Math.max(1, Math.round(height * scale));
+            const tc = document.createElement('canvas');
+            tc.width = tw;
+            tc.height = th;
+            const tctx = tc.getContext('2d');
+            tctx.drawImage(canvas, 0, 0, tw, th);
+            await new Promise(r => tc.toBlob(b => { thumbBlob = b; tc.width = 0; tc.height = 0; r(); }, 'image/jpeg', 0.75));
+        } catch (_) { }
+
+        return await new Promise((resolve, reject) => {
+            canvas.toBlob((blob) => {
+                if (blob) resolve({ blob, thumbBlob, width, height });
+                else reject(new Error('Canvas toBlob failed'));
+            }, 'image/jpeg', quality);
+        });
+    } finally {
+        canvas.width = 0;
+        canvas.height = 0;
+    }
+}
 
 function decodeHeicWithMainThreadWasm(buffer, quality = 0.82) {
     const run = async () => {
+        const spec = await getSharedHeicWasmSpec();
+
+        // Try Shared WASM SIMD on main thread first when supported
+        if (spec.codecKind === 'simd') {
+            try {
+                if (!_mainThreadSimd) {
+                    await loadScriptOnce('lib/heic-simd-dec.js?v=63');
+                    if (typeof window !== 'undefined' && typeof window.createHeicSimdModule === 'function') {
+                        window._icodec_ImageData = (data, width, height, depth) => ({ data, width, height, depth });
+                        _mainThreadSimd = await window.createHeicSimdModule({
+                            instantiateWasm(imports, cb) {
+                                WebAssembly.instantiate(spec.wasmModule, imports).then((inst) => cb(inst, spec.wasmModule));
+                                return {};
+                            }
+                        });
+                    }
+                }
+                if (_mainThreadSimd) {
+                    const res = _mainThreadSimd.decode(new Uint8Array(buffer));
+                    if (res && !(res instanceof Error) && typeof res !== 'string' && res.data && res.width > 0 && res.height > 0) {
+                        let clampedData = res.data;
+                        const depth = res.depth || 8;
+                        if (depth > 8) {
+                            const pixelChannels = res.width * res.height * 4;
+                            const src = new Uint16Array(res.data.buffer, res.data.byteOffset, pixelChannels);
+                            clampedData = new Uint8ClampedArray(pixelChannels);
+                            const scale = 255 / ((1 << depth) - 1);
+                            for (let i = 0; i < pixelChannels; i++) {
+                                clampedData[i] = (src[i] * scale + 0.5) | 0;
+                            }
+                        }
+                        return await decodePixelsOnDomCanvas(clampedData, res.width, res.height, quality);
+                    }
+                }
+            } catch (simdMainErr) {
+                console.warn('[HEIC] Main-thread SIMD WASM fallback to 32-bit libheif:', simdMainErr);
+            }
+        }
+
         if (!_mainThreadLibheif) {
             if (typeof libheif === 'undefined' && (typeof window === 'undefined' || typeof window.libheif !== 'function')) {
-                await loadScriptOnce('lib/libheif-bundle.js?v=60');
+                await loadScriptOnce('lib/libheif.js?v=63');
             }
             const factory = typeof libheif !== 'undefined' ? libheif : (typeof window !== 'undefined' ? window.libheif : null);
             if (typeof factory !== 'function') {
                 throw new Error('libheif WebAssembly is not available on window');
             }
-            _mainThreadLibheif = factory();
+            const libheifModule = spec.codecKind === 'libheif'
+                ? spec.wasmModule
+                : await compileSharedWasmFromUrl('lib/libheif.wasm?v=63');
+            _mainThreadLibheif = factory({
+                instantiateWasm(imports, cb) {
+                    const inst = new WebAssembly.Instance(libheifModule, imports);
+                    return cb(inst, libheifModule);
+                }
+            });
         }
 
         let decoder = null;
@@ -1452,7 +1820,7 @@ function decodeHeicWithMainThreadWasm(buffer, quality = 0.82) {
             const channel = decodeResult.channels[0];
             let clampedData;
             if (channel.stride === width * 4) {
-                clampedData = new Uint8ClampedArray(channel.data.buffer, channel.data.byteOffset, channel.data.byteLength);
+                clampedData = new Uint8ClampedArray(channel.data.buffer, channel.data.byteOffset, channel.data.byteLength).slice(0);
             } else {
                 clampedData = new Uint8ClampedArray(width * height * 4);
                 const w4 = width * 4;
@@ -1461,13 +1829,6 @@ function decodeHeicWithMainThreadWasm(buffer, quality = 0.82) {
                     clampedData.set(channel.data.subarray(y * stride, y * stride + w4), y * w4);
                 }
             }
-
-            const canvas = document.createElement('canvas');
-            canvas.width = width;
-            canvas.height = height;
-            const ctx = canvas.getContext('2d');
-            const imgData = new ImageData(clampedData, width, height);
-            ctx.putImageData(imgData, 0, 0);
 
             if (decodeResult.image && _mainThreadLibheif.heif_image_release) {
                 try { _mainThreadLibheif.heif_image_release(decodeResult.image); } catch (_) { }
@@ -1485,27 +1846,7 @@ function decodeHeicWithMainThreadWasm(buffer, quality = 0.82) {
             }
             decoder = null;
 
-            let thumbBlob = null;
-            try {
-                const scale = Math.min(1, 160 / Math.max(width, height));
-                const tw = Math.max(1, Math.round(width * scale));
-                const th = Math.max(1, Math.round(height * scale));
-                const tc = document.createElement('canvas');
-                tc.width = tw;
-                tc.height = th;
-                const tctx = tc.getContext('2d');
-                tctx.drawImage(canvas, 0, 0, tw, th);
-                await new Promise(r => tc.toBlob(b => { thumbBlob = b; tc.width = 0; tc.height = 0; r(); }, 'image/jpeg', 0.75));
-            } catch (_) { }
-
-            return await new Promise((resolve, reject) => {
-                canvas.toBlob((blob) => {
-                    canvas.width = 0;
-                    canvas.height = 0;
-                    if (blob) resolve({ blob, thumbBlob, width, height });
-                    else reject(new Error('Canvas toBlob failed'));
-                }, 'image/jpeg', quality);
-            });
+            return await decodePixelsOnDomCanvas(clampedData, width, height, quality);
         } finally {
             if (decodeResult && decodeResult.image && _mainThreadLibheif && _mainThreadLibheif.heif_image_release) {
                 try { _mainThreadLibheif.heif_image_release(decodeResult.image); } catch (_) { }
@@ -1526,7 +1867,8 @@ function decodeHeicWithMainThreadWasm(buffer, quality = 0.82) {
     return task;
 }
 
-// Optimized Modern Image Processing Pipeline (Native WebAssembly SIMD/HEVC pipeline)
+// Optimized Modern Image Processing Pipeline:
+// Tier 0 (Native) -> Tier 0.5 (WebCodecs Hardware) -> Tier 1 (WASM SIMD + Shared Module Pool) -> Tier 2/3 Fallbacks
 async function processSingleImageFile(file, options = {}) {
     const { silentToast = false } = options;
     let fileToProcess = file;
@@ -1540,56 +1882,24 @@ async function processSingleImageFile(file, options = {}) {
     if (isHeic) {
         let convertedBlob = null;
         let tier0Failed = false;
+        let tierUsed = '';
+        let cachedArrayBuffer = null;
         const t0 = performance.now();
 
-        // Tier 0: Safari / Apple hardware native decode (<30ms), skipped after first unsupported probe
+        // Tier 0: Safari / Apple hardware native decode (<50ms), skipped after first unsupported probe
         if (_nativeHeicSupported !== false) {
             let bmp = null;
-            let oc = null;
-            let tc = null;
             try {
                 bmp = await createImageBitmap(file);
                 if (bmp && bmp.width > 0 && bmp.height > 0) {
-                    const w = bmp.width;
-                    const h = bmp.height;
-                    oc = typeof OffscreenCanvas !== 'undefined'
-                        ? new OffscreenCanvas(w, h)
-                        : document.createElement('canvas');
-                    oc.width = w;
-                    oc.height = h;
-                    const ctx = oc.getContext('2d', { willReadFrequently: true }) || oc.getContext('2d');
-                    ctx.drawImage(bmp, 0, 0);
-                    bmp.close();
-                    bmp = null;
-
-                    let thumbPromise = Promise.resolve(null);
-                    try {
-                        const scale = Math.min(1, 160 / Math.max(w, h));
-                        const tw = Math.max(1, Math.round(w * scale));
-                        const th = Math.max(1, Math.round(h * scale));
-                        tc = typeof OffscreenCanvas !== 'undefined' ? new OffscreenCanvas(tw, th) : document.createElement('canvas');
-                        tc.width = tw;
-                        tc.height = th;
-                        const tctx = tc.getContext('2d', { willReadFrequently: true }) || tc.getContext('2d');
-                        tctx.drawImage(oc, 0, 0, tw, th);
-                        if (tc.convertToBlob) {
-                            thumbPromise = tc.convertToBlob({ type: 'image/jpeg', quality: 0.75 }).catch(() => null);
-                        } else if (tc.toBlob) {
-                            thumbPromise = new Promise(r => tc.toBlob(r, 'image/jpeg', 0.75));
-                        }
-                    } catch (_) { }
-
-                    const fullPromise = oc.convertToBlob
-                        ? oc.convertToBlob({ type: 'image/jpeg', quality: 0.85 })
-                        : (oc.toBlob ? new Promise(r => oc.toBlob(r, 'image/jpeg', 0.85)) : Promise.resolve(null));
-
-                    const [fullRes, thumbRes] = await Promise.all([fullPromise, thumbPromise]);
-                    convertedBlob = fullRes;
-                    if (convertedBlob) {
+                    const encoded = await encodeImageBitmapToJpegAndThumb(bmp, 0.85);
+                    if (encoded.blob) {
+                        convertedBlob = encoded.blob;
                         isHeicConverted = true;
                         _nativeHeicSupported = true;
-                        heicDims = { width: w, height: h };
-                        heicThumbBlob = thumbRes || null;
+                        heicDims = { width: encoded.width, height: encoded.height };
+                        heicThumbBlob = encoded.thumbBlob || null;
+                        tierUsed = 'native';
                     } else {
                         tier0Failed = true;
                     }
@@ -1600,27 +1910,46 @@ async function processSingleImageFile(file, options = {}) {
                 tier0Failed = true;
             } finally {
                 if (bmp) { try { bmp.close(); } catch (_) { } }
-                if (tc) { try { tc.width = 0; tc.height = 0; } catch (_) { } }
-                if (oc) { try { oc.width = 0; oc.height = 0; } catch (_) { } }
             }
         }
 
-        // Tier 1: Dedicated Off-Main-Thread WebAssembly Worker
-        if (!isHeicConverted) {
+        // Tier 0.5: Hardware-accelerated WebCodecs VideoDecoder (Chrome/Edge/Android media engine)
+        if (!isHeicConverted && _webcodecsHeicSupported !== false && isWebCodecsRuntimeAvailable()) {
             try {
-                const res = await decodeHeicWithWasmWorker(file, 0.82);
+                cachedArrayBuffer = await file.arrayBuffer();
+                const res = await decodeHeicWithWebCodecs(new Uint8Array(cachedArrayBuffer), 0.85);
                 if (res && res.blob) {
                     convertedBlob = res.blob;
                     heicDims = { width: res.width, height: res.height };
                     heicThumbBlob = res.thumbBlob || null;
                     isHeicConverted = true;
+                    tierUsed = 'webcodecs';
+                    cachedArrayBuffer = null;
+                }
+            } catch (wcErr) {
+                console.warn('[HEIC] WebCodecs hardware decode unavailable, falling back to WASM:', wcErr);
+            }
+        }
+
+        // Tier 1: Dedicated Off-Main-Thread WASM SIMD Worker Pool (with Shared WebAssembly.Module)
+        if (!isHeicConverted) {
+            try {
+                const res = await decodeHeicWithWasmWorker(file, 0.82, cachedArrayBuffer);
+                cachedArrayBuffer = null; // Buffer transferred to worker
+                if (res && res.blob) {
+                    convertedBlob = res.blob;
+                    heicDims = { width: res.width, height: res.height };
+                    heicThumbBlob = res.thumbBlob || null;
+                    isHeicConverted = true;
+                    tierUsed = res.codec === 'simd' ? 'wasm-simd' : 'wasm-libheif';
                 }
             } catch (wasmWorkerErr) {
+                cachedArrayBuffer = null;
                 console.warn('[HEIC] Dedicated WASM worker unavailable, falling back:', wasmWorkerErr);
             }
         }
 
-        // Tier 2: Main-Thread WebAssembly via libheif-bundle.js (lazy-loaded only on worker failure)
+        // Tier 2: Main-Thread WebAssembly fallback (when Web Workers are unavailable or fail)
         if (!isHeicConverted) {
             try {
                 const buf = await file.arrayBuffer();
@@ -1630,36 +1959,10 @@ async function processSingleImageFile(file, options = {}) {
                     heicDims = { width: res.width, height: res.height };
                     heicThumbBlob = res.thumbBlob || null;
                     isHeicConverted = true;
+                    tierUsed = 'wasm-main';
                 }
-            } catch (wasmMainErr) {
-                console.warn('[HEIC] Main-thread WASM decode unavailable, falling back to heic-to.js:', wasmMainErr);
-            }
-        }
-
-        // Tier 3: Universal fallback to heic-to.js (lazy-loaded on demand)
-        if (!isHeicConverted) {
-            let heicToFn = window.HeicTo?.heicTo || window.HeicTo || window.heicTo;
-            if (!heicToFn) {
-                try {
-                    await loadScriptOnce('lib/heic-to.js?v=60');
-                    heicToFn = window.HeicTo?.heicTo || window.HeicTo || window.heicTo;
-                } catch (_) { }
-            }
-            if (!heicToFn) {
-                showToast("HEIC Conversion Failed: Transcoding library not loaded.", { type: 'error' });
-                throw new Error("HEIC transcoder library is not loaded.");
-            }
-
-            try {
-                const rawResult = await heicToFn({
-                    blob: file,
-                    type: 'image/jpeg',
-                    quality: 0.85
-                });
-                convertedBlob = Array.isArray(rawResult) ? rawResult[0] : rawResult;
-                if (convertedBlob) isHeicConverted = true;
             } catch (heicErr) {
-                console.error('HEIC fallback conversion failed for:', file.name, heicErr);
+                console.error('HEIC conversion failed for:', file.name, heicErr);
                 showToast(`HEIC transcoding failed for "${file.name}".`, { type: 'error' });
                 throw heicErr;
             }
@@ -1677,7 +1980,7 @@ async function processSingleImageFile(file, options = {}) {
 
         const t1 = performance.now();
         const secs = ((t1 - t0) / 1000).toFixed(1);
-        console.log(`[HEIC] Transcoded "${file.name}" in ${secs}s`);
+        console.log(`[HEIC] Transcoded "${file.name}" via ${tierUsed || 'unknown'} in ${secs}s`);
         if (!silentToast && typeof showToast === 'function') {
             showToast(`HEIC converted in ${secs}s`);
         }
@@ -2729,31 +3032,6 @@ async function exportSeparatePDFs() {
         setStickyActionsDisabled(false);
         updateUIState();
     }
-}
-
-// Converts non-JPEG or transparent data URLs to pristine standard JPEG without double recompressing
-async function ensureJpegDataUrl(dataUrl) {
-    if (dataUrl && (dataUrl.startsWith('data:image/jpeg') || dataUrl.startsWith('blob:'))) {
-        return dataUrl;
-    }
-    return new Promise((resolve) => {
-        const img = new Image();
-        img.onload = () => {
-            const canvas = document.createElement('canvas');
-            canvas.width = img.naturalWidth || img.width;
-            canvas.height = img.naturalHeight || img.height;
-            const ctx = canvas.getContext('2d');
-            ctx.fillStyle = '#FFFFFF';
-            ctx.fillRect(0, 0, canvas.width, canvas.height);
-            ctx.drawImage(img, 0, 0);
-            const jpegUrl = canvas.toDataURL('image/jpeg', 0.98);
-            canvas.width = 0;
-            canvas.height = 0;
-            resolve(jpegUrl);
-        };
-        img.onerror = () => resolve(dataUrl);
-        img.src = dataUrl;
-    });
 }
 
 async function resolveImageBlobForExport(fileObj, forceJpeg = true) {

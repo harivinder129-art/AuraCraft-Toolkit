@@ -1,9 +1,9 @@
-const CACHE_NAME = 'pictopdf-v22';
+const CACHE_NAME = 'pictopdf-v24';
 const ASSETS_TO_CACHE = [
   './',
   './index.html',
   './css/styles.css?v=86',
-  './js/app.js?v=87',
+  './js/app.js?v=89',
   './js/modules/state.js?v=86',
   './js/modules/theme.js?v=86',
   './js/modules/blobVault.js?v=86',
@@ -12,13 +12,16 @@ const ASSETS_TO_CACHE = [
   './assets/icons/icon-192.png',
   './assets/icons/icon-512.png',
   './lib/lucide.min.js',
-  './lib/libheif-bundle.js?v=60',
-  './lib/heic-to.js?v=60',
+  './lib/heic-webcodecs.js?v=63',
+  './lib/heic-simd-dec.js?v=63',
+  './lib/heic-simd-dec.wasm?v=63',
+  './lib/libheif.js?v=63',
+  './lib/libheif.wasm?v=63',
   './lib/jspdf.umd.min.js',
   './lib/pdf.min.js',
   './lib/jszip.min.js',
   './lib/pdf.worker.min.js',
-  './lib/heic-worker.js?v=62'
+  './lib/heic-worker.js?v=64'
 ];
 
 self.addEventListener('install', (event) => {

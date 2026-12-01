@@ -31,7 +31,7 @@
   - Full touch-event support with touch-action isolation and translucent crosshair handles designed for precision on smartphones and tablets.
 - 🔒 **100% Private & Offline Capable**:
   - Built with pure HTML5, CSS3, and vanilla JavaScript.
-  - Offline-ready with bundled local libraries (jsPDF, PDF.js, Lucide Icons, heic-to).
+  - Offline-ready with bundled local libraries (jsPDF, PDF.js, Lucide Icons, WebCodecs / libheif WASM).
   - No backend server required; runs anywhere, even without internet.
 
 ---
