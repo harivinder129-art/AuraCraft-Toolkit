@@ -31,7 +31,7 @@
     <link rel="icon" type="image/png" sizes="192x192" href="assets/icons/icon-192.png">
 
     <!-- Stylesheets -->
-    <link rel="stylesheet" href="css/styles.css?v=86">
+    <link rel="stylesheet" href="css/styles.css?v=94">
 
 </head>
 
@@ -57,11 +57,10 @@
     </script>
 
     <!-- Full-Screen Drop Anywhere Overlay -->
-    <div class="global-drop-overlay" id="globalDropOverlay" style="display: none;">
+    <div class="global-drop-overlay" id="globalDropOverlay">
         <div class="global-drop-content">
             <div class="drop-circle">
-                <i data-lucide="upload-cloud" class="upload-icon"
-                    style="width: 42px; height: 42px; color: var(--accent-solid);"></i>
+                <i data-lucide="upload-cloud" class="upload-icon"></i>
             </div>
             <h2>Drop Images or PDFs Anywhere</h2>
             <p>Release to instantly add files to your PDF document</p>
@@ -84,14 +83,14 @@
             <div class="header-actions" id="dropZone">
                 <input type="file" id="fileInput" multiple accept="image/*,.heic,.heif,.pdf,application/pdf"
                     class="file-hidden">
-                <button type="button" class="btn btn-secondary btn-icon-only" id="btnThemeToggle"
+                <button type="button" class="btn btn-primary btn-icon-only" id="btnThemeToggle"
                     title="Switch Light / Night Theme" aria-label="Switch Light or Night Theme">
                     <i data-lucide="sun"></i>
                 </button>
-                <button type="button" class="btn btn-secondary" id="btnBrowse">
+                <button type="button" class="btn btn-primary" id="btnBrowse">
                     <i data-lucide="image"></i> ADD Files
                 </button>
-                <button type="button" class="btn btn-secondary" id="btnPaste"
+                <button type="button" class="btn btn-primary" id="btnPaste"
                     title="Paste Image or PDF from Clipboard (Ctrl+V)">
                     <i data-lucide="clipboard"></i> Paste
                 </button>
@@ -114,7 +113,7 @@
                     <button type="button" class="btn btn-primary" id="heroBtnBrowse">
                         <i data-lucide="folder-open"></i> Choose Files
                     </button>
-                    <button type="button" class="btn btn-secondary" id="heroBtnPaste"
+                    <button type="button" class="btn btn-primary" id="heroBtnPaste"
                         title="Paste Image or PDF from Clipboard (Ctrl+V)">
                         <i data-lucide="clipboard"></i> Paste <span class="kbd-hint">Ctrl+V</span>
                     </button>
@@ -128,17 +127,18 @@
         </section>
 
         <!-- Unified Workspace Card: Uploaded Items & Preview in One Container -->
-        <div class="glass-card list-card unified-workspace-card" id="imageListCard" style="display: none;"
+        <div class="glass-card list-card unified-workspace-card" id="imageListCard"
             data-active-tab="files">
             <!-- Mobile-Only 50/50 Balanced Segmented View Toggle Switcher -->
             <div class="mobile-segmented-wrapper">
-                <div class="mobile-segmented-pill">
+                <div class="mobile-segmented-pill" role="tablist" aria-label="Workspace View">
                     <button type="button" class="mobile-tab-btn active" id="tabBtnFiles"
-                        aria-label="View Uploaded Items">
+                        role="tab" aria-selected="true" aria-label="View Uploaded Items">
                         <i data-lucide="layers" class="tab-icon"></i>
                         <span>Uploaded Items (<span id="fileCount">0</span>)</span>
                     </button>
-                    <button type="button" class="mobile-tab-btn" id="tabBtnPreview" aria-label="View Preview">
+                    <button type="button" class="mobile-tab-btn" id="tabBtnPreview"
+                        role="tab" aria-selected="false" aria-label="View Preview">
                         <i data-lucide="eye" class="tab-icon"></i>
                         <span>Preview</span>
                     </button>
@@ -154,7 +154,7 @@
                         <h2>Uploaded Items (<span id="desktopFileCount">0</span>)</h2>
                     </div>
                     <div class="header-actions-group">
-                        <div class="total-estimate-size-container" id="sizeIndicatorGroup" style="display: none;">
+                        <div class="total-estimate-size-container" id="sizeIndicatorGroup">
                             <i data-lucide="hard-drive" class="total-size-icon"></i>
                             <span class="badge size-value-badge" id="estimatedPdfSize">
                                 <span class="size-label">Total Estimate Size:</span>
@@ -204,7 +204,7 @@
                         </div>
 
                         <!-- Navigation indicators if multi-page -->
-                        <div class="preview-pagination" id="previewPagination" style="display: none;">
+                        <div class="preview-pagination" id="previewPagination">
                             <button class="btn-circle" id="prevPreview" aria-label="Previous Page">
                                 <i data-lucide="chevron-left"></i>
                             </button>
@@ -233,7 +233,7 @@
     <!-- Bottom Sticky Action Bar -->
     <div class="bottom-sticky-bar" id="bottomStickyBar">
         <!-- PDF Settings Deck (Docked just above sticky bar) -->
-        <div class="glass-card settings-card collapsed">
+        <div class="glass-card settings-card collapsed" id="advancedSettingsPanel" aria-hidden="true">
             <div class="settings-form">
                 <!-- Page Size Selector -->
                 <div class="setting-group">
@@ -250,7 +250,7 @@
                 </div>
 
                 <!-- Orientation Tab Selectors (Only used when standard sizes are chosen) -->
-                <div class="setting-group" id="orientationGroup" style="display: none;">
+                <div class="setting-group" id="orientationGroup">
                     <label class="setting-label">Orientation</label>
                     <div class="tab-selector">
                         <button type="button" class="tab-btn active" data-value="auto">
@@ -276,7 +276,7 @@
                 </div>
 
                 <!-- Image Fitting Options (Only used when standard sizes are chosen) -->
-                <div class="setting-group" id="imageFittingGroup" style="display: none;">
+                <div class="setting-group" id="imageFittingGroup">
                     <label for="imageFitting" class="setting-label">Placement</label>
                     <div class="select-wrapper">
                         <select id="imageFitting" class="custom-select">
@@ -315,12 +315,11 @@
 
                 <!-- Security / Encryption -->
                 <div class="setting-group setting-group-col">
-                    <div class="setting-row-line" style="cursor: pointer;" id="togglePasswordBtn">
-                        <label class="setting-label" style="cursor: pointer;">Password</label>
-                        <input type="checkbox" id="enablePassword" class="custom-checkbox"
-                            style="width: 16px; height: 16px; cursor: pointer;">
+                    <div class="setting-row-line" id="togglePasswordBtn">
+                        <label class="setting-label" for="enablePassword">Password</label>
+                        <input type="checkbox" id="enablePassword" class="custom-checkbox">
                     </div>
-                    <div id="passwordInputContainer" style="display: none;">
+                    <div id="passwordInputContainer">
                         <input type="password" id="pdfPassword" class="custom-input"
                             placeholder="Enter PDF password...">
                     </div>
@@ -330,7 +329,7 @@
 
         <div class="sticky-bar-container">
             <!-- Live Progress -->
-            <div class="sticky-progress-container" id="stickyProgressContainer" style="display: none;">
+            <div class="sticky-progress-container" id="stickyProgressContainer">
                 <span id="stickyProgressText">Processing...</span>
             </div>
 
@@ -339,18 +338,18 @@
                 <!-- 1st: Export PDF Group (Separate PDFs / Single PDF) -->
                 <div class="sticky-dropdown-wrapper" id="stickyPdfDropdown">
                     <button type="button" class="btn btn-primary sticky-action-btn" id="btnStickyExportPdf" disabled
-                        aria-expanded="false" aria-haspopup="true">
+                        aria-expanded="false" aria-haspopup="menu" aria-controls="stickyPdfMenu">
                         <i data-lucide="file-down"></i>
                         <span class="btn-text-label">Export PDF</span>
                         <i data-lucide="chevron-up" class="chevron-indicator"></i>
                     </button>
-                    <div class="sticky-menu-card" id="stickyPdfMenu">
+                    <div class="sticky-menu-card" id="stickyPdfMenu" role="menu" aria-labelledby="btnStickyExportPdf">
                         <div class="sticky-menu-heading">
                             <i data-lucide="file-text" class="menu-heading-icon"></i>
                             <span>PDF Export Options</span>
                         </div>
                         <div class="sticky-menu-items">
-                            <button type="button" class="sticky-menu-btn" id="btnStickySeparatePdf"
+                            <button type="button" class="sticky-menu-btn" id="btnStickySeparatePdf" role="menuitem"
                                 title="Export each page as an individual PDF">
                                 <div class="menu-btn-icon">
                                     <i data-lucide="copy"></i>
@@ -360,7 +359,7 @@
                                     <span class="menu-btn-subtitle">Download each page as its own PDF</span>
                                 </div>
                             </button>
-                            <button type="button" class="sticky-menu-btn" id="btnStickySinglePdf"
+                            <button type="button" class="sticky-menu-btn" id="btnStickySinglePdf" role="menuitem"
                                 title="Combine all pages into one PDF document">
                                 <div class="menu-btn-icon">
                                     <i data-lucide="book-open"></i>
@@ -376,19 +375,20 @@
 
                 <!-- 2nd: Save Images Group (Separate Images & Zip Images) -->
                 <div class="sticky-dropdown-wrapper" id="stickyImgDropdown">
-                    <button type="button" class="btn btn-secondary sticky-action-btn sticky-images-trigger"
-                        id="btnStickySaveImages" disabled aria-expanded="false" aria-haspopup="true">
+                    <button type="button" class="btn btn-primary sticky-action-btn"
+                        id="btnStickySaveImages" disabled aria-expanded="false" aria-haspopup="menu"
+                        aria-controls="stickyImgMenu">
                         <i data-lucide="image-down"></i>
                         <span class="btn-text-label">Save Images</span>
                         <i data-lucide="chevron-up" class="chevron-indicator"></i>
                     </button>
-                    <div class="sticky-menu-card" id="stickyImgMenu">
+                    <div class="sticky-menu-card" id="stickyImgMenu" role="menu" aria-labelledby="btnStickySaveImages">
                         <div class="sticky-menu-heading">
                             <i data-lucide="images" class="menu-heading-icon"></i>
                             <span>Image Save Options</span>
                         </div>
                         <div class="sticky-menu-items">
-                            <button type="button" class="sticky-menu-btn" id="btnStickySeparateImages"
+                            <button type="button" class="sticky-menu-btn" id="btnStickySeparateImages" role="menuitem"
                                 title="Download all images as separate files">
                                 <div class="menu-btn-icon">
                                     <i data-lucide="image"></i>
@@ -398,7 +398,7 @@
                                     <span class="menu-btn-subtitle">Download each image individually</span>
                                 </div>
                             </button>
-                            <button type="button" class="sticky-menu-btn" id="btnStickyZipImages"
+                            <button type="button" class="sticky-menu-btn" id="btnStickyZipImages" role="menuitem"
                                 title="Download all images packaged in a .zip archive">
                                 <div class="menu-btn-icon">
                                     <i data-lucide="archive"></i>
@@ -413,24 +413,24 @@
                 </div>
 
                 <!-- 3rd: Advanced Settings icon-only trigger -->
-                <button type="button" class="btn btn-ghost sticky-action-btn sticky-settings-trigger"
+                <button type="button" class="btn btn-primary sticky-action-btn sticky-settings-trigger"
                     id="settingsHeader" title="Advanced Settings"
-                    aria-expanded="false">
-                    <i data-lucide="sliders" style="width: 18px; height: 18px;"></i>
-                    <i data-lucide="chevron-up" class="toggle-chevron" id="settingsChevron"
-                        style="width: 13px; height: 13px;"></i>
+                    aria-expanded="false" aria-controls="advancedSettingsPanel">
+                    <i data-lucide="sliders" class="settings-trigger-icon"></i>
+                    <i data-lucide="chevron-up" class="toggle-chevron" id="settingsChevron"></i>
                 </button>
             </div>
         </div>
     </div>
 
     <!-- Edit Modal Popup -->
-    <div class="crop-modal-overlay" id="editModal" style="display: none;">
+    <div class="crop-modal-overlay" id="editModal" role="dialog" aria-modal="true"
+        aria-hidden="true" aria-labelledby="editModalTitle">
         <div class="glass-card edit-modal-card">
             <div class="card-header border-bottom edit-mobile-header">
                 <div class="header-title-group">
                     <i data-lucide="sliders" class="title-icon"></i>
-                    <h2>Edit Image</h2>
+                    <h2 id="editModalTitle">Edit Image</h2>
                 </div>
                 <div class="edit-mobile-actions">
                     <button type="button" class="edit-mobile-revert" id="mobileRevertEdit">Revert</button>
@@ -443,31 +443,32 @@
             <div class="edit-modal-body">
                 <!-- Sidebar Tools -->
                 <div class="edit-sidebar">
-                    <div class="edit-tabs">
-                        <button type="button" class="edit-tab-btn active" data-tab="tab-crop">
+                    <div class="edit-tabs" role="tablist" aria-label="Image Edit Tools">
+                        <button type="button" class="edit-tab-btn active" id="tabBtn-crop" data-tab="tab-crop"
+                            role="tab" aria-selected="true" aria-controls="tab-crop">
                             <i data-lucide="crop"></i><span class="edit-tab-label">Crop</span>
                         </button>
-                        <button type="button" class="edit-tab-btn" data-tab="tab-filters">
+                        <button type="button" class="edit-tab-btn" id="tabBtn-filters" data-tab="tab-filters"
+                            role="tab" aria-selected="false" aria-controls="tab-filters">
                             <i data-lucide="aperture"></i><span class="edit-tab-label">Filters</span>
                         </button>
-                        <button type="button" class="edit-tab-btn" data-tab="tab-layout">
+                        <button type="button" class="edit-tab-btn" id="tabBtn-layout" data-tab="tab-layout"
+                            role="tab" aria-selected="false" aria-controls="tab-layout">
                             <i data-lucide="layout"></i><span class="edit-tab-label">Layout</span>
                         </button>
-                        <button type="button" class="edit-tab-btn btn-resizer" id="btnResizer" data-tab="tab-resizer">
+                        <button type="button" class="edit-tab-btn btn-resizer" id="btnResizer" data-tab="tab-resizer"
+                            role="tab" aria-selected="false" aria-controls="tab-resizer">
                             <i data-lucide="scaling"></i><span class="edit-tab-label">Resizer</span>
                         </button>
                     </div>
 
                     <!-- Crop & Rotate Panel -->
-                    <div class="edit-panel active" id="tab-crop">
-                        <div class="setting-group" style="margin-bottom: 0;">
-                            <label class="setting-label-between"
-                                style="cursor: pointer; display: flex; justify-content: space-between; align-items: center;">
-                                <span><i data-lucide="scan"
-                                        style="width: 14px; height: 14px; vertical-align: middle; margin-right: 4px;"></i>
+                    <div class="edit-panel active" id="tab-crop" role="tabpanel" aria-labelledby="tabBtn-crop">
+                        <div class="setting-group">
+                            <label class="setting-label-between perspective-toggle-label" for="togglePerspective">
+                                <span><i data-lucide="scan" class="perspective-toggle-icon"></i>
                                     Perspective Crop</span>
-                                <input type="checkbox" id="togglePerspective"
-                                    style="width: 18px; height: 18px; cursor: pointer;">
+                                <input type="checkbox" id="togglePerspective">
                             </label>
                         </div>
 
@@ -502,7 +503,7 @@
                     </div>
 
                     <!-- Filters Panel -->
-                    <div class="edit-panel" id="tab-filters">
+                    <div class="edit-panel" id="tab-filters" role="tabpanel" aria-labelledby="tabBtn-filters">
                         <div class="filter-presets-group">
                             <label class="setting-label">Quick Presets</label>
                             <div class="filter-presets-grid">
@@ -547,7 +548,7 @@
                     </div>
 
                     <!-- Page Layout Panel -->
-                    <div class="edit-panel" id="tab-layout">
+                    <div class="edit-panel" id="tab-layout" role="tabpanel" aria-labelledby="tabBtn-layout">
                         <p class="sub-text mb-4">Override global settings for this specific image.</p>
                         <div class="setting-group">
                             <label class="setting-label">Page Size</label>
@@ -576,10 +577,12 @@
                     </div>
 
                     <!-- Resizer Panel -->
-                    <div class="edit-panel" id="tab-resizer">
+                    <div class="edit-panel" id="tab-resizer" role="tabpanel" aria-labelledby="btnResizer">
                         <div class="resizer-mode-tabs" role="tablist" aria-label="Resize Mode">
-                            <button type="button" class="resizer-mode-btn active" data-mode="px" id="btnResizeModePx">Pixels (px)</button>
-                            <button type="button" class="resizer-mode-btn" data-mode="percent" id="btnResizeModePct">Percent (%)</button>
+                            <button type="button" class="resizer-mode-btn active" data-mode="px" id="btnResizeModePx"
+                                role="tab" aria-selected="true">Pixels (px)</button>
+                            <button type="button" class="resizer-mode-btn" data-mode="percent" id="btnResizeModePct"
+                                role="tab" aria-selected="false">Percent (%)</button>
                         </div>
 
                         <div class="resizer-fields" id="resizePxGroup">
@@ -599,13 +602,15 @@
                             </div>
                             <div class="resizer-fit-tabs" id="resizeFitTabs" role="tablist" aria-label="Aspect Behavior">
                                 <button type="button" class="resizer-fit-btn active" data-fit="fit" id="btnResizeFit"
+                                    role="tab" aria-selected="true"
                                     title="Crop edges to match custom dimensions without stretching">Fit (Crop)</button>
                                 <button type="button" class="resizer-fit-btn" data-fit="stretch" id="btnResizeStretch"
+                                    role="tab" aria-selected="false"
                                     title="Stretch image to fill custom dimensions">Stretch</button>
                             </div>
                         </div>
 
-                        <div class="resizer-fields" id="resizePercentGroup" style="display: none;">
+                        <div class="resizer-fields" id="resizePercentGroup">
                             <div class="setting-group">
                                 <div class="setting-label-between">
                                     <label class="setting-label" for="resizePercentRange">Scale</label>
@@ -642,7 +647,7 @@
                             <line x1="6" y1="6" x2="18" y2="18"></line>
                         </svg>
                     </button>
-                    <div class="crop-workspace-container" style="flex: 1;">
+                    <div class="crop-workspace-container">
                         <div class="crop-workspace" id="cropWorkspace">
                             <img id="cropSourceImage" src="" alt="Source to Edit" draggable="false">
                             <div class="crop-box" id="cropBox">
@@ -659,31 +664,28 @@
                                 <div class="crop-grid-line v1"></div>
                                 <div class="crop-grid-line v2"></div>
                             </div>
-                            <div class="resizer-fit-box" id="resizerFitOverlay" style="display: none;">
+                            <div class="resizer-fit-box" id="resizerFitOverlay">
                                 <div class="crop-grid-line h1"></div>
                                 <div class="crop-grid-line h2"></div>
                                 <div class="crop-grid-line v1"></div>
                                 <div class="crop-grid-line v2"></div>
                                 <span class="resizer-fit-hint" id="resizerFitHint">Drag to choose cut area</span>
                             </div>
-                            <svg id="perspectiveSvg"
-                                style="position: absolute; top: 0; left: 0; width: 100%; height: 100%; pointer-events: none; display: none; z-index: 40;">
-                                <polygon id="perspectivePolygon" points="0,0 100,0 100,100 0,100"
-                                    style="fill:rgba(10, 132, 255, 0.16);stroke:rgba(255,255,255,0.9);stroke-width:2;stroke-dasharray:4 4;" />
+                            <svg id="perspectiveSvg">
+                                <polygon id="perspectivePolygon" points="0,0 100,0 100,100 0,100" />
                             </svg>
-                            <div id="perspectiveHandles"
-                                style="display: none; position: absolute; top: 0; left: 0; width: 100%; height: 100%; pointer-events: none; z-index: 50;">
-                                <div class="perspective-handle" id="ph-tl" style="pointer-events: auto;"></div>
-                                <div class="perspective-handle" id="ph-tr" style="pointer-events: auto;"></div>
-                                <div class="perspective-handle" id="ph-br" style="pointer-events: auto;"></div>
-                                <div class="perspective-handle" id="ph-bl" style="pointer-events: auto;"></div>
+                            <div id="perspectiveHandles">
+                                <div class="perspective-handle" id="ph-tl"></div>
+                                <div class="perspective-handle" id="ph-tr"></div>
+                                <div class="perspective-handle" id="ph-br"></div>
+                                <div class="perspective-handle" id="ph-bl"></div>
                             </div>
                         </div>
                     </div>
 
-                    <div class="crop-actions mt-4" style="justify-content: flex-end;">
+                    <div class="crop-actions mt-4">
                         <button type="button" class="btn btn-secondary" id="toggleFullScreenEdit"
-                            title="Full Screen Crop"><i data-lucide="maximize" style="width: 16px; height: 16px;"></i>
+                            title="Full Screen Crop"><i data-lucide="maximize" class="fullscreen-toggle-icon"></i>
                             Full View</button>
                         <button type="button" class="btn btn-secondary" id="btnCancelEdit">Cancel</button>
                         <button type="button" class="btn btn-primary" id="btnApplyEdit">Apply
@@ -695,10 +697,10 @@
     </div>
 
     <!-- Static hidden dedicated canvas for zero-overhead hardware image compression -->
-    <canvas id="appCompressionCanvas" style="display:none;"></canvas>
+    <canvas id="appCompressionCanvas"></canvas>
 
     <!-- App JavaScript -->
-    <script type="module" src="js/app.js?v=89"></script>
+    <script type="module" src="js/app.js?v=91"></script>
 
     <!-- PWA Service Worker Registration -->
     <script>

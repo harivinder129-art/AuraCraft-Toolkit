@@ -1,0 +1,550 @@
+/* ==========================================================================
+   PicToPDF File Upload, PDF Rasterization, Clipboard Paste & Batch Quality
+   ========================================================================== */
+
+import { STATE, DOM } from './state.js?v=87';
+import { blobVault } from './blobVault.js?v=86';
+import {
+    isMobileDevice,
+    closeAllCachedBitmaps,
+    showToast,
+    getFastImageDimensions,
+    createMicroThumbnail,
+    formatFileSize
+} from './mediaHelpers.js?v=92';
+import {
+    getTrueHardwarePowerForHeic,
+    prewarmHeicWorker,
+    transcodeHeicIfNeeded
+} from './heic.js?v=92';
+import {
+    updateSizeBadge,
+    processQualityRatio,
+    getFileSizeFingerprint,
+    debouncedRecalculate
+} from './compression.js?v=92';
+import { updateStickyProgress } from './pdfExport.js?v=92';
+import { updateUIState } from './workspaceUI.js?v=92';
+
+/* ==========================================================================
+   File Reading & Loading State Mechanics
+   ========================================================================== */
+export function handleFileSelection(e) {
+    const files = e.target.files;
+    if (files && files.length > 0) {
+        processFiles(files);
+    }
+}
+
+export function applyLargeUploadDefaults() {
+    STATE.settings.pageSize = 'original';
+    STATE.settings.imageQuality = 100;
+    STATE.settings.batchQuality = '100';
+
+    if (DOM.pageSize) DOM.pageSize.value = 'original';
+    if (DOM.globalQuality) DOM.globalQuality.value = '100';
+    if (DOM.orientationGroup) DOM.orientationGroup.style.display = 'none';
+    if (DOM.imageFittingGroup) DOM.imageFittingGroup.style.display = 'none';
+
+    STATE.files.forEach(fileObj => {
+        fileObj.quality = 100;
+        fileObj.exactPdfSize = (fileObj.currentBytes || fileObj.originalBytes) + 1500;
+        fileObj.sizeFingerprint = getFileSizeFingerprint(fileObj);
+    });
+
+    DOM.imageListContainer.querySelectorAll('.inline-quality-slider').forEach(slider => {
+        slider.value = 100;
+    });
+    DOM.imageListContainer.querySelectorAll('.inline-quality-badge').forEach(badge => {
+        badge.textContent = 'Original';
+    });
+}
+
+/* ==========================================================================
+   Clipboard & Paste Mechanics
+   ========================================================================== */
+export async function handlePasteEvent(e) {
+    const activeEl = document.activeElement;
+    if (activeEl && (activeEl.tagName === 'INPUT' || activeEl.tagName === 'TEXTAREA' || activeEl.isContentEditable)) {
+        if (activeEl.type === 'text' || activeEl.type === 'password' || activeEl.type === 'textarea' || activeEl.isContentEditable) {
+            return;
+        }
+    }
+
+    const clipboardData = e.clipboardData || window.clipboardData;
+    if (!clipboardData) return;
+
+    const filesToProcess = [];
+
+    if (clipboardData.files && clipboardData.files.length > 0) {
+        for (let i = 0; i < clipboardData.files.length; i++) {
+            filesToProcess.push(clipboardData.files[i]);
+        }
+    }
+
+    if (filesToProcess.length === 0 && clipboardData.items) {
+        const items = clipboardData.items;
+        for (let i = 0; i < items.length; i++) {
+            const item = items[i];
+            if (item.kind === 'file') {
+                const blob = item.getAsFile();
+                if (blob) {
+                    const ext = blob.type ? (blob.type.includes('pdf') ? 'pdf' : blob.type.split('/')[1]) : 'png';
+                    const fileName = blob.name && blob.name !== 'image.png' && blob.name !== 'blob'
+                        ? blob.name
+                        : `Pasted-Item-${Date.now()}-${i + 1}.${ext === 'jpeg' ? 'jpg' : ext}`;
+                    const file = new File([blob], fileName, { type: blob.type || (ext === 'pdf' ? 'application/pdf' : 'image/png') });
+                    filesToProcess.push(file);
+                }
+            } else if (item.kind === 'string' && item.type === 'text/plain') {
+                item.getAsString((text) => {
+                    const trimmed = text.trim();
+                    if (trimmed.startsWith('data:image/') || trimmed.startsWith('data:application/pdf')) {
+                        try {
+                            const isPdf = trimmed.includes('data:application/pdf');
+                            const ext = isPdf ? 'pdf' : 'png';
+                            const file = dataURLtoFile(trimmed, `Pasted-DataUrl-${Date.now()}.${ext}`);
+                            if (file) {
+                                triggerPasteFeedback(1);
+                                processFiles([file]);
+                            }
+                        } catch (err) {
+                            console.warn("Failed to parse pasted base64 data URL:", err);
+                        }
+                    }
+                });
+            }
+        }
+    }
+
+    if (filesToProcess.length > 0) {
+        e.preventDefault();
+        triggerPasteFeedback(filesToProcess.length);
+        processFiles(filesToProcess);
+    }
+}
+
+export async function handlePasteButtonClick(e) {
+    if (e) {
+        e.preventDefault();
+        e.stopPropagation();
+    }
+
+    if (navigator.clipboard && typeof navigator.clipboard.read === 'function') {
+        try {
+            const clipboardItems = await navigator.clipboard.read();
+            const pastedFiles = [];
+
+            for (let i = 0; i < clipboardItems.length; i++) {
+                const item = clipboardItems[i];
+                for (const type of item.types) {
+                    if (type.startsWith('image/') || type === 'application/pdf') {
+                        const blob = await item.getType(type);
+                        const isPdf = type === 'application/pdf';
+                        const ext = isPdf ? 'pdf' : type.split('/')[1];
+                        const fileName = `Pasted-Item-${Date.now()}-${i + 1}.${ext === 'jpeg' ? 'jpg' : ext}`;
+                        const file = new File([blob], fileName, { type });
+                        pastedFiles.push(file);
+                        break;
+                    }
+                }
+            }
+
+            if (pastedFiles.length > 0) {
+                triggerPasteFeedback(pastedFiles.length);
+                processFiles(pastedFiles);
+                return;
+            } else {
+                showToast("No images or PDFs found in clipboard. Press Ctrl+V to paste your clipboard!");
+                return;
+            }
+        } catch (err) {
+            console.warn("Async clipboard read blocked or unavailable:", err);
+            showToast("Press Ctrl+V (or Cmd+V) anywhere to paste your copied image or PDF!");
+        }
+    } else {
+        showToast("Press Ctrl+V (or Cmd+V) anywhere to paste your copied image or PDF!");
+    }
+}
+
+export function dataURLtoFile(dataurl, filename) {
+    const arr = dataurl.split(',');
+    const mimeMatch = arr[0].match(/:(.*?);/);
+    const mime = mimeMatch ? mimeMatch[1] : 'image/png';
+    const bstr = atob(arr[1]);
+    let n = bstr.length;
+    const u8arr = new Uint8Array(n);
+    while (n--) {
+        u8arr[n] = bstr.charCodeAt(n);
+    }
+    return new File([u8arr], filename, { type: mime });
+}
+
+export function triggerPasteFeedback(count) {
+    if (DOM.dropZone) {
+        DOM.dropZone.classList.add('dragover');
+        setTimeout(() => {
+            DOM.dropZone.classList.remove('dragover');
+        }, 600);
+    }
+    showToast(`Pasted ${count} item${count > 1 ? 's' : ''} from clipboard!`);
+}
+
+
+export function applyBatchQuality(qualityVal) {
+    const q = Math.max(10, Math.min(100, qualityVal));
+    STATE.settings.imageQuality = q;
+    STATE.settings.batchQuality = String(q);
+    STATE.compiledCache = null;
+
+    if (STATE.files.length === 0) return;
+
+    STATE.files.forEach(fileObj => {
+        fileObj.quality = q;
+        fileObj.exactPdfSize = null;
+        fileObj.sizeFingerprint = null;
+    });
+
+    DOM.imageListContainer.querySelectorAll('.inline-quality-slider').forEach(slider => {
+        slider.value = q;
+    });
+    DOM.imageListContainer.querySelectorAll('.inline-quality-badge').forEach(badge => {
+        badge.textContent = q === 100 ? 'Original' : `${q}%`;
+    });
+    DOM.imageListContainer.querySelectorAll('.individual-pdf-size-badge').forEach(badge => {
+        updateSizeBadge(badge, 'Size', 'wait');
+    });
+    if (DOM.estimatedPdfSize) {
+        updateSizeBadge(DOM.estimatedPdfSize, 'Total Estimate Size', 'wait');
+    }
+
+    debouncedRecalculate(null, 50);
+    showToast(`Applied ${q === 100 ? 'Original (100%)' : q + '%'} quality to all ${STATE.files.length} item${STATE.files.length > 1 ? 's' : ''}`, { type: 'success' });
+}
+
+// Render every page of an imported PDF document into crisp, high-resolution image records
+export async function processPdfFile(file) {
+    if (typeof pdfjsLib === 'undefined') {
+        showToast("PDF import failed: PDF.js library is not loaded.", { type: 'error' });
+        return [];
+    }
+
+    try {
+        const arrayBuffer = await file.arrayBuffer();
+        const pdf = await pdfjsLib.getDocument({ data: arrayBuffer }).promise;
+        const pageRecords = [];
+
+        for (let pageNum = 1; pageNum <= pdf.numPages; pageNum++) {
+            const page = await pdf.getPage(pageNum);
+            const scale = 2.0;
+            const viewport = page.getViewport({ scale: scale });
+
+            const canvas = document.createElement('canvas');
+            canvas.width = viewport.width;
+            canvas.height = viewport.height;
+            const ctx = canvas.getContext('2d', { willReadFrequently: true });
+
+            await page.render({
+                canvasContext: ctx,
+                viewport: viewport
+            }).promise;
+
+            const pageBlob = await new Promise(resolve => canvas.toBlob(resolve, 'image/jpeg', 0.98));
+            canvas.width = 0;
+            canvas.height = 0;
+            page.cleanup();
+
+            if (!pageBlob) continue;
+
+            const pageBytes = pageBlob.size;
+            const pageName = `${file.name.replace(/\.[^/.]+$/, "")}-p${pageNum}.jpg`;
+            const pageFile = new File([pageBlob], pageName, { type: 'image/jpeg' });
+            const recordId = Date.now() + Math.random().toString(36).substr(2, 5);
+            const origKey = `orig-${recordId}`;
+
+            await blobVault.put(origKey, pageFile);
+            const thumbUrl = (await createMicroThumbnail(pageBlob, 160)) || URL.createObjectURL(pageBlob);
+
+            const origW = Math.round(viewport.width / scale);
+            const origH = Math.round(viewport.height / scale);
+            const pageRecord = {
+                id: recordId,
+                _origBlobKey: origKey,
+                _curBlobKey: origKey,
+                _originalFileRef: null,
+                _currentFileRef: null,
+                isEdited: false,
+                editCount: 0,
+                thumbUrl: thumbUrl,
+                quality: 100,
+                originalWidth: origW,
+                originalHeight: origH,
+                width: origW,
+                height: origH,
+                name: pageName,
+                originalBytes: pageBytes,
+                currentBytes: pageBytes,
+                exactPdfSize: pageBytes + 1500,
+                sizeText: formatFileSize(pageBytes),
+                originalType: 'image/jpeg',
+                type: 'image/jpeg',
+                isPdfPage: true,
+                pdfPageNum: pageNum,
+                pdfTotalPages: pdf.numPages
+            };
+            pageRecord.sizeFingerprint = getFileSizeFingerprint(pageRecord);
+
+            pageRecords.push(pageRecord);
+        }
+
+        pdf.destroy();
+        return pageRecords;
+    } catch (err) {
+        console.error("Failed to parse PDF file:", file.name, err);
+        showToast(`Failed to import "${file.name}". It may be password-protected or corrupted.`, { type: 'error' });
+        return [];
+    }
+}
+
+
+// Optimized Modern Image Processing Pipeline:
+// Tier 0 (Native) -> Tier 0.5 (WebCodecs Hardware) -> Tier 1 (WASM SIMD + Shared Module Pool) -> Tier 2/3 Fallbacks
+export async function processSingleImageFile(file, options = {}) {
+    const { silentToast = false } = options;
+    let fileToProcess = file;
+    let resolvedType = file.type;
+    let heicDims = null;
+    let heicThumbBlob = null;
+    let isHeicConverted = false;
+    const ext = file.name ? file.name.split('.').pop().toLowerCase() : '';
+    const isHeic = ext === 'heic' || ext === 'heif' || (resolvedType && (resolvedType.includes('heic') || resolvedType.includes('heif')));
+
+    if (isHeic) {
+        const heicResult = await transcodeHeicIfNeeded(file, { silentToast });
+        fileToProcess = heicResult.file;
+        resolvedType = heicResult.resolvedType;
+        heicDims = heicResult.heicDims;
+        heicThumbBlob = heicResult.heicThumbBlob;
+        isHeicConverted = heicResult.isHeicConverted;
+    }
+
+    if (!resolvedType || resolvedType === 'application/octet-stream') {
+        const fileExt = fileToProcess.name ? fileToProcess.name.split('.').pop().toLowerCase() : '';
+        if (fileExt === 'png') resolvedType = 'image/png';
+        else if (fileExt === 'webp') resolvedType = 'image/webp';
+        else if (fileExt === 'svg') resolvedType = 'image/svg+xml';
+        else if (fileExt === 'gif') resolvedType = 'image/gif';
+        else resolvedType = 'image/jpeg';
+    }
+
+    // Fast dimensions: If already resolved from HEIC, bypass re-decoding
+    let dims = heicDims;
+    if (!dims) {
+        dims = await getFastImageDimensions(fileToProcess);
+    }
+
+    if (!dims) {
+        showToast(`Unable to decode "${fileToProcess.name}".`, { type: 'error' });
+        return [];
+    }
+
+    const approxBytes = fileToProcess.size;
+    let thumbUrl = null;
+    if (heicThumbBlob) {
+        thumbUrl = URL.createObjectURL(heicThumbBlob);
+    } else {
+        try {
+            thumbUrl = await createMicroThumbnail(fileToProcess, 160);
+        } catch (_) { }
+    }
+    if (!thumbUrl) {
+        thumbUrl = URL.createObjectURL(fileToProcess);
+    }
+
+    const recordId = Date.now() + Math.random().toString(36).substr(2, 5);
+    let origBlobKey = null;
+    if (isHeicConverted) {
+        origBlobKey = `orig-${recordId}`;
+        const putPromise = blobVault.put(origBlobKey, fileToProcess);
+        const backpressureLimit = isMobileDevice() ? 4 : 8;
+        if (blobVault.pendingWriteCount >= backpressureLimit) {
+            await putPromise;
+        } else {
+            putPromise.catch(() => { });
+        }
+    }
+
+    const fileRecord = {
+        id: recordId,
+        _origBlobKey: origBlobKey,
+        _curBlobKey: origBlobKey,
+        _originalFileRef: isHeicConverted ? null : fileToProcess,
+        _currentFileRef: isHeicConverted ? null : fileToProcess,
+        _wasHeicConverted: isHeicConverted,
+        isEdited: false,
+        editCount: 0,
+        thumbUrl: thumbUrl,
+        quality: 100,
+        originalWidth: dims.width,
+        originalHeight: dims.height,
+        width: dims.width,
+        height: dims.height,
+        name: fileToProcess.name,
+        originalBytes: approxBytes,
+        currentBytes: approxBytes,
+        exactPdfSize: approxBytes + 1500,
+        sizeText: formatFileSize(approxBytes),
+        originalType: resolvedType,
+        type: resolvedType
+    };
+
+    const isJpeg = (resolvedType === 'image/jpeg' || resolvedType === 'image/jpg');
+    if (!isJpeg) {
+        try {
+            const processed = await processQualityRatio(
+                null,
+                resolvedType,
+                100,
+                approxBytes,
+                fileRecord,
+                true
+            );
+            if (processed && processed.byteSize) {
+                fileRecord.exactPdfSize = processed.byteSize + 1500;
+            }
+        } catch (_) { }
+    }
+
+    fileRecord.sizeFingerprint = getFileSizeFingerprint(fileRecord);
+
+    return [fileRecord];
+}
+
+// Parse uploaded assets (Images, HEIC, and PDFs)
+export async function processFiles(files) {
+    const validFiles = Array.from(files).filter(f => {
+        if (f.type && (f.type.startsWith('image/') || f.type === 'application/pdf')) {
+            return true;
+        }
+        if (f.name) {
+            const ext = f.name.split('.').pop().toLowerCase();
+            const validExtensions = ['jpg', 'jpeg', 'png', 'webp', 'gif', 'svg', 'heic', 'heif', 'bmp', 'tiff', 'pdf'];
+            return validExtensions.includes(ext);
+        }
+        return false;
+    });
+
+    if (validFiles.length === 0) {
+        showToast('Please select valid image files (JPEG, PNG, WebP, HEIC) or PDFs.', { type: 'error' });
+        return;
+    }
+
+    let heicCount = 0;
+    let hasHeicOrPdf = false;
+    validFiles.forEach(file => {
+        const ext = file.name ? file.name.split('.').pop().toLowerCase() : '';
+        const isHeicFile = ext === 'heic' || ext === 'heif' || (file.type && (file.type.includes('heic') || file.type.includes('heif')));
+        const isPdfFile = ext === 'pdf' || (file.type && file.type.includes('pdf'));
+        if (isHeicFile) heicCount++;
+        if (isHeicFile || isPdfFile) hasHeicOrPdf = true;
+    });
+
+    if (heicCount > 0) {
+        prewarmHeicWorker(heicCount);
+    }
+
+    if (hasHeicOrPdf) {
+        await new Promise(r => setTimeout(r, 16));
+    }
+
+    const batchStartMs = performance.now();
+    const isBatch = validFiles.length > 1;
+
+    // Show full-bar processing in sticky bar across the entire div
+    updateStickyProgress(true, isBatch
+        ? `Processing 1 of ${validFiles.length}...`
+        : 'Processing file...');
+
+    async function runParallelPool(items, worker, concurrency) {
+        const results = new Array(items.length);
+        let nextIndex = 0;
+        let completedCount = 0;
+        const total = items.length;
+        const workers = Array.from({ length: Math.min(concurrency, total) }, async () => {
+            while (nextIndex < total) {
+                const index = nextIndex++;
+                if (DOM.stickyProgressText && total > 1) {
+                    DOM.stickyProgressText.textContent = `Processing image ${index + 1} of ${total}...`;
+                }
+                try {
+                    results[index] = await worker(items[index], index);
+                } catch (poolErr) {
+                    console.error("Pool processing error for item", index, poolErr);
+                    results[index] = [];
+                }
+                completedCount++;
+                if (DOM.stickyProgressText && total > 1) {
+                    DOM.stickyProgressText.textContent = `Processed ${completedCount} of ${total}`;
+                }
+            }
+        });
+        await Promise.all(workers);
+        return results;
+    }
+
+    try {
+        const fileConcurrency = hasHeicOrPdf
+            ? getTrueHardwarePowerForHeic()
+            : Math.max(4, Math.min(8, (typeof navigator !== 'undefined' && navigator.hardwareConcurrency) || 4));
+
+        const resultsArray = await runParallelPool(validFiles, async (file) => {
+            const ext = file.name ? file.name.split('.').pop().toLowerCase() : '';
+            const isPdf = ext === 'pdf' || (file.type && file.type === 'application/pdf');
+
+            if (isPdf) {
+                return await processPdfFile(file);
+            } else {
+                return await processSingleImageFile(file, { silentToast: isBatch }).catch(err => {
+                    console.error("Skipping failed image file during extraction:", file.name, err);
+                    return [];
+                });
+            }
+        }, fileConcurrency);
+
+        const allRecords = resultsArray.flat().filter(rec => rec !== null && rec !== undefined);
+        let heicConvertedCount = 0;
+        allRecords.forEach(rec => {
+            if (rec._wasHeicConverted) heicConvertedCount++;
+            delete rec._wasHeicConverted;
+        });
+
+        if (allRecords.length > 0) {
+            if (STATE.settings.batchQuality !== 'custom') {
+                const presetQ = parseInt(STATE.settings.batchQuality || '100', 10);
+                if (!isNaN(presetQ) && presetQ !== 100) {
+                    allRecords.forEach(rec => {
+                        rec.quality = presetQ;
+                        rec.exactPdfSize = null;
+                        rec.sizeFingerprint = null;
+                    });
+                }
+            }
+            STATE.files.push(...allRecords);
+            STATE.activePageIdx = STATE.files.length - 1;
+            if (STATE.files.length > 50) {
+                applyLargeUploadDefaults();
+            }
+            updateUIState();
+
+            if (isBatch && heicConvertedCount > 0) {
+                const batchSecs = ((performance.now() - batchStartMs) / 1000).toFixed(1);
+                showToast(`Converted ${heicConvertedCount} HEIC image${heicConvertedCount > 1 ? 's' : ''} in ${batchSecs}s`, { type: 'success' });
+            }
+
+            // Bitmaps are decoded on-demand or just-in-time on slider touch/hover to prevent bulk memory spikes
+        }
+    } finally {
+        DOM.fileInput.value = '';
+        updateStickyProgress(false);
+    }
+}
