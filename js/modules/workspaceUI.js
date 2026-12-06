@@ -305,14 +305,10 @@ export function renderUploadedGrid() {
                     <div class="node-details">
                         <div class="node-title-row">
                             <h4><span class="node-order" title="Upload order">${index + 1}</span>${fileObj.name}</h4>
-                            ${isEdited ? `
-                            <button type="button" class="btn-circle btn-crop-node-reset" data-action="reset" title="Reset edits" aria-label="Reset edits">
-                                <i data-lucide="rotate-ccw"></i>
-                            </button>` : ''}
+                            ${isEdited ? '<span class="badge cropped-badge">Edited</span>' : ''}
                         </div>
                         <div class="node-meta">
                             <span class="badge-dim">${fileObj.width} x ${fileObj.height} px</span>
-                            ${isEdited ? '<span class="badge cropped-badge">Edited</span>' : ''}
                             <span class="meta-divider"></span>
                             <span class="meta-text" title="Original File Size">${fileObj.sizeText}</span>
                             <span class="meta-divider"></span>
@@ -343,6 +339,10 @@ export function renderUploadedGrid() {
                         <button type="button" class="btn btn-secondary btn-crop-node btn-save-pdf-node" data-action="save-pdf" title="Save page as PDF file">
                             <i data-lucide="file-text"></i> Save PDF
                         </button>
+                        ${isEdited ? `
+                        <button type="button" class="btn-circle btn-crop-node-reset" data-action="reset" title="Reset edits" aria-label="Reset edits">
+                            <i data-lucide="rotate-ccw"></i>
+                        </button>` : ''}
                     </div>
                 </div>
             </div>
