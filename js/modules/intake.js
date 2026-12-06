@@ -24,7 +24,7 @@ import {
     debouncedRecalculate
 } from './compression.js?v=92';
 import { updateStickyProgress } from './pdfExport.js?v=92';
-import { updateUIState } from './workspaceUI.js?v=92';
+import { updateUIState } from './workspaceUI.js?v=93';
 
 /* ==========================================================================
    File Reading & Loading State Mechanics

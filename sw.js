@@ -1,9 +1,9 @@
-const CACHE_NAME = 'pictopdf-v32';
+const CACHE_NAME = 'pictopdf-v35';
 const ASSETS_TO_CACHE = [
   './',
   './index.html',
-  './css/styles.css?v=94',
-  './js/app.js?v=91',
+  './css/styles.css?v=97',
+  './js/app.js?v=92',
   './js/modules/state.js?v=87',
   './js/modules/theme.js?v=87',
   './js/modules/blobVault.js?v=86',
@@ -12,8 +12,8 @@ const ASSETS_TO_CACHE = [
   './js/modules/compression.js?v=92',
   './js/modules/pdfExport.js?v=92',
   './js/modules/editor.js?v=92',
-  './js/modules/workspaceUI.js?v=92',
-  './js/modules/intake.js?v=92',
+  './js/modules/workspaceUI.js?v=93',
+  './js/modules/intake.js?v=93',
   './manifest.json',
   './assets/favicon.svg',
   './assets/icons/icon-192.png',

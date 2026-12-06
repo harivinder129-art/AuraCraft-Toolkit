@@ -34,14 +34,14 @@ import {
     removeFile,
     renderVirtualLayoutPreview,
     navigatePreview
-} from './modules/workspaceUI.js?v=92';
+} from './modules/workspaceUI.js?v=93';
 import {
     handleFileSelection,
     handlePasteEvent,
     handlePasteButtonClick,
     applyBatchQuality,
     processFiles
-} from './modules/intake.js?v=92';
+} from './modules/intake.js?v=93';
 
 if (typeof pdfjsLib !== 'undefined') {
     pdfjsLib.GlobalWorkerOptions.workerSrc = 'lib/pdf.worker.min.js';

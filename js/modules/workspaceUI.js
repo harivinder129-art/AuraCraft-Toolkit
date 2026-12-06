@@ -303,7 +303,13 @@ export function renderUploadedGrid() {
                 <div class="node-header">
                     <img src="${thumbSrc}" alt="${fileObj.name}" class="node-thumbnail" loading="lazy" decoding="async">
                     <div class="node-details">
-                        <h4><span class="node-order" title="Upload order">${index + 1}</span>${fileObj.name}</h4>
+                        <div class="node-title-row">
+                            <h4><span class="node-order" title="Upload order">${index + 1}</span>${fileObj.name}</h4>
+                            ${isEdited ? `
+                            <button type="button" class="btn-circle btn-crop-node-reset" data-action="reset" title="Reset edits" aria-label="Reset edits">
+                                <i data-lucide="rotate-ccw"></i>
+                            </button>` : ''}
+                        </div>
                         <div class="node-meta">
                             <span class="badge-dim">${fileObj.width} x ${fileObj.height} px</span>
                             ${isEdited ? '<span class="badge cropped-badge">Edited</span>' : ''}
@@ -337,10 +343,6 @@ export function renderUploadedGrid() {
                         <button type="button" class="btn btn-secondary btn-crop-node btn-save-pdf-node" data-action="save-pdf" title="Save page as PDF file">
                             <i data-lucide="file-text"></i> Save PDF
                         </button>
-                        ${isEdited ? `
-                        <button type="button" class="btn btn-tertiary btn-crop-node btn-crop-node-reset" data-action="reset">
-                            <i data-lucide="rotate-ccw"></i> Reset
-                        </button>` : ''}
                     </div>
                 </div>
             </div>
