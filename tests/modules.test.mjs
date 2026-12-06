@@ -1,13 +1,17 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import path from 'node:path';
+import vm from 'node:vm';
 
 import { STATE, PAGE_PRESETS, MARGIN_SIZES } from '../js/modules/state.js?v=87';
+import { BlobVaultStore } from '../js/modules/blobVault.js?v=87';
 import {
     formatFileSize,
     getCustomBaseFilename,
     hasFiles,
     getFastImageDimensions
-} from '../js/modules/mediaHelpers.js?v=92';
+} from '../js/modules/mediaHelpers.js?v=93';
 import {
     getPageDimensionsAndImageBounds,
     getQualityCacheBucketKey,
@@ -138,4 +142,198 @@ test('quality cache bucket helpers key, evict, and fingerprint edits accurately'
     fileObj.quality = 70;
     const fp2 = getFileSizeFingerprint(fileObj);
     assert.notEqual(fp1, fp2);
+});
+
+test('BlobVaultStore avoids hot+fallback memory duplication and deletes cleanly when IndexedDB is unavailable', async () => {
+    const store = new BlobVaultStore();
+    const b1 = new Blob([new Uint8Array(1024)], { type: 'image/jpeg' });
+    const b2 = new Blob([new Uint8Array(2048)], { type: 'image/png' });
+
+    await store.put('img-1', b1);
+    await store.put('img-2', b2);
+
+    const healthAfterPut = store.getStorageHealth();
+    assert.equal(healthAfterPut.mode, 'memory-fallback');
+    assert.equal(healthAfterPut.hotCount, 0);
+    assert.equal(healthAfterPut.hotBytes, 0);
+    assert.equal(healthAfterPut.fallbackCount, 2);
+    assert.equal(healthAfterPut.fallbackBytes, 3072);
+
+    const fetched = await store.get('img-1');
+    assert.equal(fetched.size, 1024);
+
+    await store.delete('img-1');
+    const healthAfterDelete = store.getStorageHealth();
+    assert.equal(healthAfterDelete.fallbackCount, 1);
+    assert.equal(healthAfterDelete.fallbackBytes, 2048);
+    assert.equal(await store.get('img-1'), null);
+});
+
+test('BlobVaultStore triggers single storage warning on QuotaExceededError after cleanup retry', async () => {
+    const store = new BlobVaultStore();
+    const warnings = [];
+    store.setStorageWarningHandler((payload) => warnings.push(payload));
+
+    let writeAttempts = 0;
+    let cleanedUp = 0;
+    store._openDb = async () => ({ mockDb: true });
+    store.cleanupStaleRecords = async () => {
+        cleanedUp++;
+        return { deletedCount: 2, scannedCount: 5 };
+    };
+    store._writeRecordToDb = async () => {
+        writeAttempts++;
+        return { ok: false, isQuota: true };
+    };
+
+    const blob = new Blob([new Uint8Array(4096)], { type: 'image/jpeg' });
+    await store.put('heavy-1', blob);
+    await store.put('heavy-2', blob);
+
+    // Each put tries write -> cleanup -> retry (2 writes * 2 puts = 4), while warning fires only once
+    assert.equal(cleanedUp, 2);
+    assert.equal(writeAttempts, 4);
+    assert.equal(warnings.length, 1);
+    assert.equal(warnings[0].reason, 'quota');
+    assert.equal(store.getStorageHealth().quotaExceeded, true);
+    assert.equal(store.getStorageHealth().hotCount, 0);
+    assert.equal(store.getStorageHealth().fallbackCount, 2);
+});
+
+test('PWA manifest.json and sw.js precache all app files accurately without broken asset links', () => {
+    const rootDir = path.resolve(path.dirname(new URL(import.meta.url).pathname.replace(/^\/([A-Za-z]:)/, '$1')), '..');
+    const manifest = JSON.parse(fs.readFileSync(path.join(rootDir, 'manifest.json'), 'utf8'));
+
+    assert.ok(Array.isArray(manifest.icons) && manifest.icons.length >= 3);
+    for (const icon of manifest.icons) {
+        const iconPath = path.join(rootDir, icon.src.split('?')[0]);
+        assert.equal(fs.existsSync(iconPath), true, `Missing manifest icon: ${icon.src}`);
+    }
+    const purposes = manifest.icons.map(i => i.purpose);
+    assert.equal(purposes.includes('any'), true);
+    assert.equal(purposes.includes('maskable'), true);
+    assert.equal(purposes.some(p => p.includes('any') && p.includes('maskable')), false);
+
+    // Evaluate sw.js asset lists safely in a stubbed ServiceWorkerGlobalScope
+    const swSrc = fs.readFileSync(path.join(rootDir, 'sw.js'), 'utf8');
+    const sandbox = {
+        self: { addEventListener: () => {} },
+        caches: {},
+        fetch: () => {},
+        URL,
+        Response
+    };
+    vm.runInNewContext(`${swSrc}\nglobalThis.__swTestExport = { CACHE_NAME, ASSETS_TO_CACHE, CORE_ASSETS };`, sandbox);
+    const { ASSETS_TO_CACHE, CORE_ASSETS } = sandbox.__swTestExport;
+
+    assert.ok(Array.isArray(CORE_ASSETS) && CORE_ASSETS.length > 10);
+    for (const asset of ASSETS_TO_CACHE) {
+        if (asset === './') continue;
+        const cleanRel = asset.replace(/^\.\//, '').split('?')[0];
+        assert.equal(fs.existsSync(path.join(rootDir, cleanRel)), true, `Missing SW cached asset: ${asset}`);
+    }
+
+    const indexHtml = fs.readFileSync(path.join(rootDir, 'index.html'), 'utf8');
+    const cssMatch = indexHtml.match(/href="(css\/styles\.css\?v=\d+)"/);
+    const appMatch = indexHtml.match(/src="(js\/app\.js\?v=\d+)"/);
+    assert.ok(cssMatch && ASSETS_TO_CACHE.includes(`./${cssMatch[1]}`), 'SW missing exact index.html CSS version');
+    assert.ok(appMatch && ASSETS_TO_CACHE.includes(`./${appMatch[1]}`), 'SW missing exact index.html app.js version');
+});
+
+test('sw.js handles partial optional install failures, cleans old caches, and serves offline fallbacks cleanly', async () => {
+    const rootDir = path.resolve(path.dirname(new URL(import.meta.url).pathname.replace(/^\/([A-Za-z]:)/, '$1')), '..');
+    const swSrc = fs.readFileSync(path.join(rootDir, 'sw.js'), 'utf8');
+
+    const cacheStore = new Map([['pictopdf-v53', new Map()]]);
+    const makeCacheObj = (map) => ({
+        put: async (req, res) => {
+            const key = typeof req === 'string' ? req : req.url;
+            map.set(key, res);
+        },
+        keys: async () => Array.from(map.keys())
+    });
+
+    const mockCaches = {
+        open: async (name) => {
+            if (!cacheStore.has(name)) cacheStore.set(name, new Map());
+            return makeCacheObj(cacheStore.get(name));
+        },
+        keys: async () => Array.from(cacheStore.keys()),
+        delete: async (name) => cacheStore.delete(name),
+        match: async (req) => {
+            const url = typeof req === 'string' ? req : req.url;
+            const relKey = url.startsWith('https://app.local/') ? `./${url.slice('https://app.local/'.length)}` : url;
+            for (const map of cacheStore.values()) {
+                if (map.has(url)) return map.get(url);
+                if (map.has(relKey)) return map.get(relKey);
+            }
+            return undefined;
+        }
+    };
+
+    const listeners = {};
+    let offlineMode = false;
+    const sandbox = {
+        self: {
+            location: { origin: 'https://app.local' },
+            addEventListener: (evt, fn) => { listeners[evt] = fn; },
+            skipWaiting: async () => {},
+            clients: { claim: async () => {} }
+        },
+        caches: mockCaches,
+        Request: class {
+            constructor(url, opts = {}) { this.url = url; this.opts = opts; }
+        },
+        fetch: async (req) => {
+            const url = typeof req === 'string' ? req : req.url;
+            if (offlineMode) throw new TypeError('Network offline');
+            if (url.includes('heic-simd-dec.wasm')) throw new Error('Simulated flaky 3G timeout on optional WASM');
+            const body = `ok:${url}`;
+            const makeRes = () => ({
+                ok: true,
+                status: 200,
+                type: 'basic',
+                clone: () => makeRes(),
+                text: async () => body
+            });
+            return makeRes();
+        },
+        URL,
+        Response
+    };
+
+    vm.runInNewContext(`${swSrc}\nglobalThis.__swMeta = { CACHE_NAME };`, sandbox);
+
+    // 1. Install should still succeed when optional heavy WASM fails
+    let installPromise;
+    listeners.install({ waitUntil: (p) => { installPromise = p; } });
+    await installPromise;
+    assert.equal(cacheStore.get(sandbox.__swMeta.CACHE_NAME).has('./index.html'), true);
+
+    // 2. Activate should delete stale caches cleanly
+    let activatePromise;
+    listeners.activate({ waitUntil: (p) => { activatePromise = p; } });
+    await activatePromise;
+    assert.equal(cacheStore.has('pictopdf-v53'), false);
+    assert.equal(cacheStore.has(sandbox.__swMeta.CACHE_NAME), true);
+
+    // 3. Offline navigate with query string returns cached shell; uncached sub-resource returns 503 Response
+    offlineMode = true;
+    let navRespPromise;
+    listeners.fetch({
+        request: { method: 'GET', url: 'https://app.local/index.html?theme=dark', mode: 'navigate' },
+        respondWith: (p) => { navRespPromise = p; }
+    });
+    const navResp = await navRespPromise;
+    assert.equal(navResp.status, 200);
+    assert.equal(await navResp.text(), 'ok:./index.html');
+
+    let missingRespPromise;
+    listeners.fetch({
+        request: { method: 'GET', url: 'https://app.local/missing-asset.js', mode: 'cors' },
+        respondWith: (p) => { missingRespPromise = p; }
+    });
+    const missingResp = await missingRespPromise;
+    assert.equal(missingResp instanceof Response, true);
+    assert.equal(missingResp.status, 503);
 });

@@ -11,8 +11,9 @@ import {
     getFastImageDimensions,
     createMicroThumbnail,
     formatFileSize,
-    showToast
-} from './mediaHelpers.js?v=92';
+    showToast,
+    bindArrowKeyNav
+} from './mediaHelpers.js?v=93';
 import { clearQualityCacheForFile, recalculateEstimatedPDFSize } from './compression.js?v=92';
 
 let _onUpdateUIState = () => { };
@@ -217,6 +218,7 @@ function syncFilterPresetButtons() {
             editState.filters.sepia === preset.sepia
         );
         btn.classList.toggle('active', isMatch);
+        btn.setAttribute('aria-pressed', String(isMatch));
     });
 }
 
@@ -377,7 +379,7 @@ function syncResizerPreviewOverlay() {
         if (container) {
             const pad = window.innerWidth <= 1000 ? 20 : 48;
             const availW = Math.max(80, container.clientWidth - pad);
-            const availH = Math.max(80, Math.min(container.clientHeight - pad, window.innerWidth <= 1000 ? 600 : 440));
+            const availH = Math.max(80, container.clientHeight - pad);
             const scale = Math.min(availW / targetW, availH / targetH);
             const stretchW = Math.max(36, Math.round(targetW * scale));
             const stretchH = Math.max(36, Math.round(targetH * scale));
@@ -484,7 +486,9 @@ function syncResizerUI(fromBaseChange = false) {
 
     document.querySelectorAll('.resizer-pct-btn').forEach(btn => {
         const btnPct = parseInt(btn.getAttribute('data-pct'), 10);
-        btn.classList.toggle('active', (isPct ? r.percent : pct) === btnPct);
+        const isMatch = (isPct ? r.percent : pct) === btnPct;
+        btn.classList.toggle('active', isMatch);
+        btn.setAttribute('aria-pressed', String(isMatch));
     });
 
     if (DOM.resizeOutputBadge) {
@@ -700,6 +704,23 @@ export function initEditEvents({ updateUIState } = {}) {
         });
     }
 
+    const syncMobileSidebarBoundsOnTransition = (sidebar) => {
+        let settled = false;
+        let fallbackTimer = null;
+        const done = () => {
+            if (settled) return;
+            settled = true;
+            sidebar.removeEventListener('transitionend', onEnd);
+            if (fallbackTimer) clearTimeout(fallbackTimer);
+            syncCropWorkspaceBounds(true);
+        };
+        const onEnd = (ev) => {
+            if (ev.target === sidebar) done();
+        };
+        sidebar.addEventListener('transitionend', onEnd);
+        fallbackTimer = setTimeout(done, 240);
+    };
+
     document.querySelectorAll('.edit-tab-btn').forEach(btn => {
         btn.addEventListener('click', (e) => {
             const target = e.currentTarget;
@@ -711,7 +732,7 @@ export function initEditEvents({ updateUIState } = {}) {
             if (isMobile && isAlreadyActive && isControlsOpen) {
                 sidebar.classList.remove('controls-open');
                 DOM.editModal.classList.remove('controls-open');
-                setTimeout(() => syncCropWorkspaceBounds(true), 220);
+                syncMobileSidebarBoundsOnTransition(sidebar);
                 return;
             }
 
@@ -732,31 +753,15 @@ export function initEditEvents({ updateUIState } = {}) {
                 sidebar.classList.add('controls-open');
                 DOM.editModal.classList.add('controls-open');
                 if (isMobile && !wasOpen) {
-                    setTimeout(() => syncCropWorkspaceBounds(true), 220);
+                    syncMobileSidebarBoundsOnTransition(sidebar);
                 }
             }
         });
     });
 
-    const editTabList = DOM.editModal.querySelector('.edit-tabs');
-    if (editTabList) {
-        editTabList.addEventListener('keydown', (e) => {
-            const tabs = Array.from(editTabList.querySelectorAll('.edit-tab-btn'));
-            const currentIdx = tabs.indexOf(document.activeElement);
-            if (currentIdx === -1 || tabs.length === 0) return;
-
-            let nextIdx = -1;
-            if (e.key === 'ArrowRight') nextIdx = (currentIdx + 1) % tabs.length;
-            else if (e.key === 'ArrowLeft') nextIdx = (currentIdx - 1 + tabs.length) % tabs.length;
-            else if (e.key === 'Home') nextIdx = 0;
-            else if (e.key === 'End') nextIdx = tabs.length - 1;
-            if (nextIdx === -1) return;
-
-            e.preventDefault();
-            tabs[nextIdx].focus();
-            tabs[nextIdx].click();
-        });
-    }
+    bindArrowKeyNav(DOM.editModal.querySelector('.edit-tabs'), '.edit-tab-btn');
+    bindArrowKeyNav(DOM.tabResizer?.querySelector('.resizer-mode-tabs'), '.resizer-mode-btn');
+    bindArrowKeyNav(document.getElementById('resizeFitTabs'), '.resizer-fit-btn');
 
     DOM.btnRotateLeft.addEventListener('click', () => { editState.rotation = (editState.rotation - 90) % 360; updateEditPreview(true); });
     DOM.btnRotateRight.addEventListener('click', () => { editState.rotation = (editState.rotation + 90) % 360; updateEditPreview(true); });
@@ -960,10 +965,11 @@ export function initEditEvents({ updateUIState } = {}) {
         }
 
         if (DOM.toggleFullScreenEdit) {
+            DOM.toggleFullScreenEdit.setAttribute('aria-pressed', String(isEntering));
             const icon = DOM.toggleFullScreenEdit.querySelector('i');
             if (icon) {
                 icon.setAttribute('data-lucide', isEntering ? 'minimize' : 'maximize');
-                if (typeof lucide !== 'undefined') lucide.createIcons();
+                if (typeof lucide !== 'undefined') lucide.createIcons({ nodes: [DOM.toggleFullScreenEdit] });
             }
         }
 
@@ -1034,6 +1040,15 @@ export function initEditEvents({ updateUIState } = {}) {
         }
     });
 
+    const readArrowDelta = (e) => {
+        const step = e.shiftKey ? 10 : 1;
+        if (e.key === 'ArrowLeft') return { dx: -step, dy: 0 };
+        if (e.key === 'ArrowRight') return { dx: step, dy: 0 };
+        if (e.key === 'ArrowUp') return { dx: 0, dy: -step };
+        if (e.key === 'ArrowDown') return { dx: 0, dy: step };
+        return null;
+    };
+
     DOM.cropBox.addEventListener('pointerdown', (e) => {
         if (!isCropTabActive() || e.target.classList.contains('crop-handle')) return;
         e.preventDefault();
@@ -1047,6 +1062,15 @@ export function initEditEvents({ updateUIState } = {}) {
         editState.startTop = parseInt(DOM.cropBox.style.top) || 0;
 
         DOM.cropBox.setPointerCapture(e.pointerId);
+    });
+
+    DOM.cropBox.addEventListener('keydown', (e) => {
+        if (!isCropTabActive() || e.target !== DOM.cropBox) return;
+        const delta = readArrowDelta(e);
+        if (!delta) return;
+        e.preventDefault();
+        applyCropMove(parseInt(DOM.cropBox.style.left) || 0, parseInt(DOM.cropBox.style.top) || 0, delta.dx, delta.dy);
+        syncResizerUI(true);
     });
 
     if (DOM.resizerFitOverlay) {
@@ -1064,7 +1088,22 @@ export function initEditEvents({ updateUIState } = {}) {
 
             DOM.resizerFitOverlay.setPointerCapture(e.pointerId);
         });
+
+        DOM.resizerFitOverlay.addEventListener('keydown', (e) => {
+            if (!isResizerTabActive() || !editState.resizerFitBounds) return;
+            const delta = readArrowDelta(e);
+            if (!delta) return;
+            e.preventDefault();
+            applyResizerFitMove(editState.resize.fitOffsetX ?? 0.5, editState.resize.fitOffsetY ?? 0.5, delta.dx, delta.dy);
+        });
     }
+
+    const resolveCropHandleNode = (handle) => {
+        for (const key of ['tl', 'tr', 'bl', 'br', 't', 'b', 'l', 'r']) {
+            if (handle.classList.contains(key)) return key;
+        }
+        return 'br';
+    };
 
     const cHandles = DOM.cropBox.querySelectorAll('.crop-handle');
     cHandles.forEach(handle => {
@@ -1074,14 +1113,7 @@ export function initEditEvents({ updateUIState } = {}) {
             endEditPointer();
 
             editState.resizing = true;
-            if (handle.classList.contains('tl')) editState.resizeNode = 'tl';
-            else if (handle.classList.contains('tr')) editState.resizeNode = 'tr';
-            else if (handle.classList.contains('bl')) editState.resizeNode = 'bl';
-            else if (handle.classList.contains('br')) editState.resizeNode = 'br';
-            else if (handle.classList.contains('t')) editState.resizeNode = 't';
-            else if (handle.classList.contains('b')) editState.resizeNode = 'b';
-            else if (handle.classList.contains('l')) editState.resizeNode = 'l';
-            else if (handle.classList.contains('r')) editState.resizeNode = 'r';
+            editState.resizeNode = resolveCropHandleNode(handle);
 
             editState.startX = clientX;
             editState.startY = clientY;
@@ -1093,6 +1125,23 @@ export function initEditEvents({ updateUIState } = {}) {
             handle.setPointerCapture(e.pointerId);
         };
         handle.addEventListener('pointerdown', (e) => startCropDrag(e, e.clientX, e.clientY));
+        handle.addEventListener('keydown', (e) => {
+            if (!isCropTabActive()) return;
+            const delta = readArrowDelta(e);
+            if (!delta) return;
+            e.preventDefault();
+            e.stopPropagation();
+            applyCropResize(
+                resolveCropHandleNode(handle),
+                parseInt(DOM.cropBox.style.width) || 100,
+                parseInt(DOM.cropBox.style.height) || 100,
+                parseInt(DOM.cropBox.style.left) || 0,
+                parseInt(DOM.cropBox.style.top) || 0,
+                delta.dx,
+                delta.dy
+            );
+            syncResizerUI(true);
+        });
     });
 
     const pHandles = [DOM.phTl, DOM.phTr, DOM.phBr, DOM.phBl];
@@ -1111,6 +1160,16 @@ export function initEditEvents({ updateUIState } = {}) {
             e.stopPropagation(); e.preventDefault();
             startDrag(e.clientX, e.clientY);
             handle.setPointerCapture(e.pointerId);
+        });
+        handle.addEventListener('keydown', (e) => {
+            if (!isCropTabActive() || !editState.perspectiveMode) return;
+            const delta = readArrowDelta(e);
+            if (!delta) return;
+            e.preventDefault();
+            e.stopPropagation();
+            const pt = editState.perspectivePoints[idx];
+            if (!pt) return;
+            applyPerspectivePointMove(idx, pt.x, pt.y, delta.dx, delta.dy);
         });
     });
 
@@ -1143,136 +1202,157 @@ export function initEditEvents({ updateUIState } = {}) {
     DOM.btnApplyEdit.addEventListener('click', applyImageEdits);
 }
 
+function applyResizerFitMove(startOffsetX, startOffsetY, deltaX, deltaY) {
+    const b = editState.resizerFitBounds;
+    if (!b || !DOM.resizerFitOverlay) return;
+    const maxShiftX = Math.max(0, b.baseDispW - b.cutW);
+    const maxShiftY = Math.max(0, b.baseDispH - b.cutH);
+
+    if (maxShiftX > 0) {
+        const nextOffX = Math.max(0, Math.min(1, startOffsetX + (deltaX / maxShiftX)));
+        editState.resize.fitOffsetX = nextOffX;
+        DOM.resizerFitOverlay.style.left = Math.round(b.baseDispL + maxShiftX * nextOffX) + 'px';
+    }
+    if (maxShiftY > 0) {
+        const nextOffY = Math.max(0, Math.min(1, startOffsetY + (deltaY / maxShiftY)));
+        editState.resize.fitOffsetY = nextOffY;
+        DOM.resizerFitOverlay.style.top = Math.round(b.baseDispT + maxShiftY * nextOffY) + 'px';
+    }
+}
+
+function applyPerspectivePointMove(idx, startX, startY, deltaX, deltaY) {
+    const displayedW = DOM.cropSourceImage.clientWidth;
+    const displayedH = DOM.cropSourceImage.clientHeight;
+    const newX = Math.max(0, Math.min(startX + deltaX, displayedW));
+    const newY = Math.max(0, Math.min(startY + deltaY, displayedH));
+
+    editState.perspectivePoints[idx] = { x: newX, y: newY };
+    capturePerspectiveFractions();
+    updatePerspectiveUI();
+}
+
+function applyCropMove(startLeft, startTop, deltaX, deltaY) {
+    const displayedW = DOM.cropSourceImage.clientWidth;
+    const displayedH = DOM.cropSourceImage.clientHeight;
+    const boxW = parseInt(DOM.cropBox.style.width) || 0;
+    const boxH = parseInt(DOM.cropBox.style.height) || 0;
+    const newLeft = Math.max(0, Math.min(startLeft + deltaX, displayedW - boxW));
+    const newTop = Math.max(0, Math.min(startTop + deltaY, displayedH - boxH));
+
+    DOM.cropBox.style.left = newLeft + 'px';
+    DOM.cropBox.style.top = newTop + 'px';
+    captureCropFractions();
+}
+
+function applyCropResize(resizeNode, startW, startH, startL, startT, deltaX, deltaY) {
+    const displayedW = DOM.cropSourceImage.clientWidth;
+    const displayedH = DOM.cropSourceImage.clientHeight;
+    let newW = startW;
+    let newH = startH;
+    let newL = startL;
+    let newT = startT;
+
+    if (resizeNode.includes('r')) {
+        newW = startW + deltaX;
+    } else if (resizeNode.includes('l')) {
+        newW = startW - deltaX;
+        newL = startL + deltaX;
+    }
+
+    if (resizeNode.includes('b')) {
+        newH = startH + deltaY;
+    } else if (resizeNode.includes('t')) {
+        newH = startH - deltaY;
+        newT = startT + deltaY;
+    }
+
+    if (newW < 30) {
+        if (resizeNode.includes('l')) newL -= (30 - newW);
+        newW = 30;
+    }
+    if (newH < 30) {
+        if (resizeNode.includes('t')) newT -= (30 - newH);
+        newH = 30;
+    }
+
+    if (newL < 0) { newW += newL; newL = 0; }
+    if (newT < 0) { newH += newT; newT = 0; }
+    if (newL + newW > displayedW) newW = displayedW - newL;
+    if (newT + newH > displayedH) newH = displayedH - newT;
+
+    if (editState.aspectRatio !== 'free') {
+        const ratioParts = editState.aspectRatio.split(':').map(Number);
+        const ratio = ratioParts[0] / ratioParts[1];
+
+        newH = newW / ratio;
+
+        if (resizeNode.includes('t')) {
+            newT = startT + (startH - newH);
+        }
+
+        if (newT + newH > displayedH) {
+            newH = displayedH - newT;
+            newW = newH * ratio;
+            if (resizeNode.includes('l')) {
+                newL = startL + (startW - newW);
+            }
+        }
+
+        if (newT < 0) {
+            newH = newH + newT;
+            newT = 0;
+            newW = newH * ratio;
+            if (resizeNode.includes('l')) {
+                newL = startL + (startW - newW);
+            }
+        }
+    }
+
+    DOM.cropBox.style.width = newW + 'px';
+    DOM.cropBox.style.height = newH + 'px';
+    DOM.cropBox.style.left = newL + 'px';
+    DOM.cropBox.style.top = newT + 'px';
+    captureCropFractions();
+}
+
 function handlePointerMove(e) {
     if (editState.resizerDragging && editState.resizerFitBounds && DOM.resizerFitOverlay) {
-        const b = editState.resizerFitBounds;
-        const deltaX = e.clientX - editState.startX;
-        const deltaY = e.clientY - editState.startY;
-        const maxShiftX = Math.max(0, b.baseDispW - b.cutW);
-        const maxShiftY = Math.max(0, b.baseDispH - b.cutH);
-
-        if (maxShiftX > 0) {
-            const nextOffX = Math.max(0, Math.min(1, editState.resizerStartOffsetX + (deltaX / maxShiftX)));
-            editState.resize.fitOffsetX = nextOffX;
-            DOM.resizerFitOverlay.style.left = Math.round(b.baseDispL + maxShiftX * nextOffX) + 'px';
-        }
-        if (maxShiftY > 0) {
-            const nextOffY = Math.max(0, Math.min(1, editState.resizerStartOffsetY + (deltaY / maxShiftY)));
-            editState.resize.fitOffsetY = nextOffY;
-            DOM.resizerFitOverlay.style.top = Math.round(b.baseDispT + maxShiftY * nextOffY) + 'px';
-        }
+        applyResizerFitMove(
+            editState.resizerStartOffsetX,
+            editState.resizerStartOffsetY,
+            e.clientX - editState.startX,
+            e.clientY - editState.startY
+        );
         return;
     }
 
     if (!editState.dragging && !editState.resizing && editState.perspectiveDraggingNode === null) return;
 
-    const displayedW = DOM.cropSourceImage.clientWidth;
-    const displayedH = DOM.cropSourceImage.clientHeight;
-
     if (editState.perspectiveDraggingNode !== null) {
-        const deltaX = e.clientX - editState.startX;
-        const deltaY = e.clientY - editState.startY;
-
-        let newX = editState.startLeft + deltaX;
-        let newY = editState.startTop + deltaY;
-
-        newX = Math.max(0, Math.min(newX, displayedW));
-        newY = Math.max(0, Math.min(newY, displayedH));
-
-        editState.perspectivePoints[editState.perspectiveDraggingNode] = { x: newX, y: newY };
-        capturePerspectiveFractions();
-        updatePerspectiveUI();
+        applyPerspectivePointMove(
+            editState.perspectiveDraggingNode,
+            editState.startLeft,
+            editState.startTop,
+            e.clientX - editState.startX,
+            e.clientY - editState.startY
+        );
         return;
     }
 
     if (editState.dragging) {
-        const deltaX = e.clientX - editState.startX;
-        const deltaY = e.clientY - editState.startY;
-
-        let newLeft = editState.startLeft + deltaX;
-        let newTop = editState.startTop + deltaY;
-
-        const boxW = parseInt(DOM.cropBox.style.width);
-        const boxH = parseInt(DOM.cropBox.style.height);
-
-        newLeft = Math.max(0, Math.min(newLeft, displayedW - boxW));
-        newTop = Math.max(0, Math.min(newTop, displayedH - boxH));
-
-        DOM.cropBox.style.left = newLeft + 'px';
-        DOM.cropBox.style.top = newTop + 'px';
-        captureCropFractions();
+        applyCropMove(editState.startLeft, editState.startTop, e.clientX - editState.startX, e.clientY - editState.startY);
     }
 
     if (editState.resizing) {
-        const deltaX = e.clientX - editState.startX;
-        const deltaY = e.clientY - editState.startY;
-
-        let newW = editState.startWidth;
-        let newH = editState.startHeight;
-        let newL = editState.startLeft;
-        let newT = editState.startTop;
-
-        if (editState.resizeNode.includes('r')) {
-            newW = editState.startWidth + deltaX;
-        } else if (editState.resizeNode.includes('l')) {
-            newW = editState.startWidth - deltaX;
-            newL = editState.startLeft + deltaX;
-        }
-
-        if (editState.resizeNode.includes('b')) {
-            newH = editState.startHeight + deltaY;
-        } else if (editState.resizeNode.includes('t')) {
-            newH = editState.startHeight - deltaY;
-            newT = editState.startTop + deltaY;
-        }
-
-        if (newW < 30) {
-            if (editState.resizeNode.includes('l')) newL -= (30 - newW);
-            newW = 30;
-        }
-        if (newH < 30) {
-            if (editState.resizeNode.includes('t')) newT -= (30 - newH);
-            newH = 30;
-        }
-
-        if (newL < 0) { newW += newL; newL = 0; }
-        if (newT < 0) { newH += newT; newT = 0; }
-        if (newL + newW > displayedW) newW = displayedW - newL;
-        if (newT + newH > displayedH) newH = displayedH - newT;
-
-        if (editState.aspectRatio !== 'free') {
-            const ratioParts = editState.aspectRatio.split(':').map(Number);
-            const ratio = ratioParts[0] / ratioParts[1];
-
-            newH = newW / ratio;
-
-            if (editState.resizeNode.includes('t')) {
-                newT = editState.startTop + (editState.startHeight - newH);
-            }
-
-            if (newT + newH > displayedH) {
-                newH = displayedH - newT;
-                newW = newH * ratio;
-                if (editState.resizeNode.includes('l')) {
-                    newL = editState.startLeft + (editState.startWidth - newW);
-                }
-            }
-
-            if (newT < 0) {
-                newH = newH + newT;
-                newT = 0;
-                newW = newH * ratio;
-                if (editState.resizeNode.includes('l')) {
-                    newL = editState.startLeft + (editState.startWidth - newW);
-                }
-            }
-        }
-
-        DOM.cropBox.style.width = newW + 'px';
-        DOM.cropBox.style.height = newH + 'px';
-        DOM.cropBox.style.left = newL + 'px';
-        DOM.cropBox.style.top = newT + 'px';
-        captureCropFractions();
+        applyCropResize(
+            editState.resizeNode,
+            editState.startWidth,
+            editState.startHeight,
+            editState.startLeft,
+            editState.startTop,
+            e.clientX - editState.startX,
+            e.clientY - editState.startY
+        );
     }
 }
 
@@ -1327,6 +1407,7 @@ export function closeEditInterface() {
         mainArea.classList.remove('fullscreen-crop');
     }
     if (DOM.toggleFullScreenEdit) {
+        DOM.toggleFullScreenEdit.setAttribute('aria-pressed', 'false');
         const icon = DOM.toggleFullScreenEdit.querySelector('i');
         if (icon) {
             icon.setAttribute('data-lucide', 'maximize');

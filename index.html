@@ -31,7 +31,7 @@
     <link rel="icon" type="image/png" sizes="192x192" href="assets/icons/icon-192.png">
 
     <!-- Stylesheets -->
-    <link rel="stylesheet" href="css/styles.css?v=98">
+    <link rel="stylesheet" href="css/styles.css?v=118">
 
 </head>
 
@@ -156,7 +156,7 @@
                     <div class="header-actions-group">
                         <div class="total-estimate-size-container" id="sizeIndicatorGroup">
                             <i data-lucide="hard-drive" class="total-size-icon"></i>
-                            <span class="badge size-value-badge" id="estimatedPdfSize">
+                            <span class="badge size-value-badge" id="estimatedPdfSize" aria-live="polite" aria-atomic="true">
                                 <span class="size-label">Total Estimate Size:</span>
                                 <span class="size-number">0</span>
                                 <span class="size-unit">KB</span>
@@ -167,7 +167,8 @@
                                 title="Reverse page order" aria-label="Reverse page order" disabled>
                                 <i data-lucide="arrow-down-up"></i><span class="btn-header-label">Reverse</span>
                             </button>
-                            <button type="button" class="btn-clear-all" id="btnClearAll" title="Clear all files">
+                            <button type="button" class="btn-clear-all" id="btnClearAll" title="Clear all files"
+                                aria-label="Clear all files">
                                 <i data-lucide="trash-2"></i> Clear All
                             </button>
                         </div>
@@ -186,9 +187,12 @@
             <!-- Unified Content Grid (Side-by-side on PC, Tab-toggled on Mobile) -->
             <div class="unified-workspace-grid">
                 <!-- Left Pane: Uploaded Items List -->
-                <div class="unified-pane unified-files-pane">
+                <div class="unified-pane unified-files-pane" id="unifiedFilesPane">
                     <div class="image-list-container" id="imageListContainer">
                         <!-- Uploaded items inserted here dynamically -->
+                    </div>
+                    <div class="list-overlay-scrollbar" id="listOverlayScrollbar" aria-hidden="true">
+                        <div class="list-overlay-thumb" id="listOverlayThumb"></div>
                     </div>
                 </div>
 
@@ -205,12 +209,12 @@
 
                         <!-- Navigation indicators if multi-page -->
                         <div class="preview-pagination" id="previewPagination">
-                            <button class="btn-circle" id="prevPreview" aria-label="Previous Page">
+                            <button type="button" class="btn-circle" id="prevPreview" aria-label="Previous Page">
                                 <i data-lucide="chevron-left"></i>
                             </button>
-                            <span class="pagination-text">Page <strong id="currentPreviewPage">1</strong> of <strong
+                            <span class="pagination-text" aria-live="polite">Page <strong id="currentPreviewPage">1</strong> of <strong
                                     id="totalPreviewPages">1</strong></span>
-                            <button class="btn-circle" id="nextPreview" aria-label="Next Page">
+                            <button type="button" class="btn-circle" id="nextPreview" aria-label="Next Page">
                                 <i data-lucide="chevron-right"></i>
                             </button>
                         </div>
@@ -251,15 +255,15 @@
 
                 <!-- Orientation Tab Selectors (Only used when standard sizes are chosen) -->
                 <div class="setting-group" id="orientationGroup">
-                    <label class="setting-label">Orientation</label>
-                    <div class="tab-selector">
-                        <button type="button" class="tab-btn active" data-value="auto">
+                    <span class="setting-label" id="orientationLabel">Orientation</span>
+                    <div class="tab-selector" role="radiogroup" aria-labelledby="orientationLabel">
+                        <button type="button" class="tab-btn active" data-value="auto" role="radio" aria-checked="true">
                             <i data-lucide="refresh-cw"></i> Auto
                         </button>
-                        <button type="button" class="tab-btn" data-value="portrait">
+                        <button type="button" class="tab-btn" data-value="portrait" role="radio" aria-checked="false">
                             <i data-lucide="file-text"></i> Portrait
                         </button>
-                        <button type="button" class="tab-btn" data-value="landscape">
+                        <button type="button" class="tab-btn" data-value="landscape" role="radio" aria-checked="false">
                             <i data-lucide="file-text" class="rotate-90"></i> Landscape
                         </button>
                     </div>
@@ -267,11 +271,11 @@
 
                 <!-- Margins Selector -->
                 <div class="setting-group">
-                    <label class="setting-label">Margins</label>
-                    <div class="tab-selector margin-selector">
-                        <button type="button" class="tab-btn active" data-value="none">None</button>
-                        <button type="button" class="tab-btn" data-value="thin">Thin (0.5")</button>
-                        <button type="button" class="tab-btn" data-value="normal">Normal (1")</button>
+                    <span class="setting-label" id="marginLabel">Margins</span>
+                    <div class="tab-selector margin-selector" role="radiogroup" aria-labelledby="marginLabel">
+                        <button type="button" class="tab-btn active" data-value="none" role="radio" aria-checked="true">None</button>
+                        <button type="button" class="tab-btn" data-value="thin" role="radio" aria-checked="false">Thin (0.5")</button>
+                        <button type="button" class="tab-btn" data-value="normal" role="radio" aria-checked="false">Normal (1")</button>
                     </div>
                 </div>
 
@@ -321,7 +325,7 @@
                     </div>
                     <div id="passwordInputContainer">
                         <input type="password" id="pdfPassword" class="custom-input"
-                            placeholder="Enter PDF password...">
+                            placeholder="Enter PDF password..." aria-label="PDF encryption password">
                     </div>
                 </div>
             </div>
@@ -329,7 +333,7 @@
 
         <div class="sticky-bar-container">
             <!-- Live Progress -->
-            <div class="sticky-progress-container" id="stickyProgressContainer">
+            <div class="sticky-progress-container" id="stickyProgressContainer" role="status" aria-live="polite">
                 <span id="stickyProgressText">Processing...</span>
             </div>
 
@@ -473,7 +477,7 @@
                         </div>
 
                         <div class="setting-group mt-2">
-                            <label class="setting-label">Aspect Ratio</label>
+                            <label class="setting-label" for="cropAspectRatio">Aspect Ratio</label>
                             <div class="select-wrapper">
                                 <select id="cropAspectRatio" class="custom-select">
                                     <option value="free" selected>Freeform</option>
@@ -484,12 +488,12 @@
                             </div>
                         </div>
                         <div class="setting-group mt-4">
-                            <label class="setting-label">Rotation &amp; Flip</label>
-                            <div class="crop-transform-grid">
-                                <button type="button" class="btn btn-secondary" id="btnRotateLeft" title="Rotate 90° Left">
+                            <span class="setting-label" id="rotationFlipLabel">Rotation &amp; Flip</span>
+                            <div class="crop-transform-grid" role="group" aria-labelledby="rotationFlipLabel">
+                                <button type="button" class="btn btn-secondary" id="btnRotateLeft" title="Rotate 90° Left" aria-label="Rotate 90 degrees left">
                                     <i data-lucide="rotate-ccw"></i><span class="rotation-label"> Left</span>
                                 </button>
-                                <button type="button" class="btn btn-secondary" id="btnRotateRight" title="Rotate 90° Right">
+                                <button type="button" class="btn btn-secondary" id="btnRotateRight" title="Rotate 90° Right" aria-label="Rotate 90 degrees right">
                                     <i data-lucide="rotate-cw"></i><span class="rotation-label"> Right</span>
                                 </button>
                                 <button type="button" class="btn btn-secondary" id="btnFlipH" title="Flip Horizontal" aria-pressed="false">
@@ -505,17 +509,17 @@
                     <!-- Filters Panel -->
                     <div class="edit-panel" id="tab-filters" role="tabpanel" aria-labelledby="tabBtn-filters">
                         <div class="filter-presets-group">
-                            <label class="setting-label">Quick Presets</label>
-                            <div class="filter-presets-grid">
-                                <button type="button" class="filter-preset-btn" data-preset="scan">Scan B&amp;W</button>
-                                <button type="button" class="filter-preset-btn" data-preset="crisp">Crisp</button>
-                                <button type="button" class="filter-preset-btn" data-preset="warm">Warm</button>
-                                <button type="button" class="filter-preset-btn" data-preset="soft">Soft</button>
+                            <span class="setting-label" id="quickPresetsLabel">Quick Presets</span>
+                            <div class="filter-presets-grid" role="group" aria-labelledby="quickPresetsLabel">
+                                <button type="button" class="filter-preset-btn" data-preset="scan" aria-pressed="false">Scan B&amp;W</button>
+                                <button type="button" class="filter-preset-btn" data-preset="crisp" aria-pressed="false">Crisp</button>
+                                <button type="button" class="filter-preset-btn" data-preset="warm" aria-pressed="false">Warm</button>
+                                <button type="button" class="filter-preset-btn" data-preset="soft" aria-pressed="false">Soft</button>
                             </div>
                         </div>
                         <div class="setting-group">
                             <div class="setting-label-between">
-                                <label class="setting-label">Brightness</label>
+                                <label class="setting-label" for="filterBrightness">Brightness</label>
                                 <span class="badge" id="valBrightness">100%</span>
                             </div>
                             <input type="range" id="filterBrightness" min="0" max="200" value="100"
@@ -523,21 +527,21 @@
                         </div>
                         <div class="setting-group">
                             <div class="setting-label-between">
-                                <label class="setting-label">Contrast</label>
+                                <label class="setting-label" for="filterContrast">Contrast</label>
                                 <span class="badge" id="valContrast">100%</span>
                             </div>
                             <input type="range" id="filterContrast" min="0" max="200" value="100" class="custom-slider">
                         </div>
                         <div class="setting-group">
                             <div class="setting-label-between">
-                                <label class="setting-label">Grayscale</label>
+                                <label class="setting-label" for="filterGrayscale">Grayscale</label>
                                 <span class="badge" id="valGrayscale">0%</span>
                             </div>
                             <input type="range" id="filterGrayscale" min="0" max="100" value="0" class="custom-slider">
                         </div>
                         <div class="setting-group">
                             <div class="setting-label-between">
-                                <label class="setting-label">Sepia</label>
+                                <label class="setting-label" for="filterSepia">Sepia</label>
                                 <span class="badge" id="valSepia">0%</span>
                             </div>
                             <input type="range" id="filterSepia" min="0" max="100" value="0" class="custom-slider">
@@ -551,7 +555,7 @@
                     <div class="edit-panel" id="tab-layout" role="tabpanel" aria-labelledby="tabBtn-layout">
                         <p class="sub-text mb-4">Override global settings for this specific image.</p>
                         <div class="setting-group">
-                            <label class="setting-label">Page Size</label>
+                            <label class="setting-label" for="overridePageSize">Page Size</label>
                             <div class="select-wrapper">
                                 <select id="overridePageSize" class="custom-select">
                                     <option value="global" selected>Use Global Setting</option>
@@ -564,7 +568,7 @@
                             </div>
                         </div>
                         <div class="setting-group mt-4">
-                            <label class="setting-label">Margins</label>
+                            <label class="setting-label" for="overrideMargin">Margins</label>
                             <div class="select-wrapper">
                                 <select id="overrideMargin" class="custom-select">
                                     <option value="global" selected>Use Global Setting</option>
@@ -621,16 +625,16 @@
                                     <input type="number" id="resizePercentInput" class="custom-input resizer-pct-input" min="1" max="500" step="1" value="100" aria-label="Scale Percentage">
                                 </div>
                             </div>
-                            <div class="filter-presets-grid resizer-pct-presets">
-                                <button type="button" class="filter-preset-btn resizer-pct-btn" data-pct="25">25%</button>
-                                <button type="button" class="filter-preset-btn resizer-pct-btn" data-pct="50">50%</button>
-                                <button type="button" class="filter-preset-btn resizer-pct-btn" data-pct="75">75%</button>
-                                <button type="button" class="filter-preset-btn resizer-pct-btn active" data-pct="100">100%</button>
+                            <div class="filter-presets-grid resizer-pct-presets" role="group" aria-label="Scale Percentage Presets">
+                                <button type="button" class="filter-preset-btn resizer-pct-btn" data-pct="25" aria-pressed="false">25%</button>
+                                <button type="button" class="filter-preset-btn resizer-pct-btn" data-pct="50" aria-pressed="false">50%</button>
+                                <button type="button" class="filter-preset-btn resizer-pct-btn" data-pct="75" aria-pressed="false">75%</button>
+                                <button type="button" class="filter-preset-btn resizer-pct-btn active" data-pct="100" aria-pressed="true">100%</button>
                             </div>
                         </div>
 
                         <div class="resizer-footer-row">
-                            <span class="badge resizer-output-badge" id="resizeOutputBadge">0 × 0 px</span>
+                            <span class="badge resizer-output-badge" id="resizeOutputBadge" aria-live="polite">0 × 0 px</span>
                             <button type="button" class="btn btn-secondary resizer-reset-btn" id="btnResetResize">
                                 <i data-lucide="refresh-cw"></i> Reset
                             </button>
@@ -642,7 +646,7 @@
                     <button type="button" class="fullscreen-close-btn" id="exitFullScreenCrop"
                         aria-label="Close Full View" title="Exit Full View">
                         <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor"
-                            stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round">
+                            stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
                             <line x1="18" y1="6" x2="6" y2="18"></line>
                             <line x1="6" y1="6" x2="18" y2="18"></line>
                         </svg>
@@ -650,35 +654,35 @@
                     <div class="crop-workspace-container">
                         <div class="crop-workspace" id="cropWorkspace">
                             <img id="cropSourceImage" src="" alt="Source to Edit" draggable="false">
-                            <div class="crop-box" id="cropBox">
-                                <div class="crop-handle tl"></div>
-                                <div class="crop-handle tr"></div>
-                                <div class="crop-handle bl"></div>
-                                <div class="crop-handle br" id="cropResizeHandle"></div>
-                                <div class="crop-handle t"></div>
-                                <div class="crop-handle b"></div>
-                                <div class="crop-handle l"></div>
-                                <div class="crop-handle r"></div>
-                                <div class="crop-grid-line h1"></div>
-                                <div class="crop-grid-line h2"></div>
-                                <div class="crop-grid-line v1"></div>
-                                <div class="crop-grid-line v2"></div>
+                            <div class="crop-box" id="cropBox" tabindex="0" role="region" aria-label="Crop Selection Frame">
+                                <div class="crop-handle tl" tabindex="0" role="button" aria-label="Top left crop handle"></div>
+                                <div class="crop-handle tr" tabindex="0" role="button" aria-label="Top right crop handle"></div>
+                                <div class="crop-handle bl" tabindex="0" role="button" aria-label="Bottom left crop handle"></div>
+                                <div class="crop-handle br" id="cropResizeHandle" tabindex="0" role="button" aria-label="Bottom right crop handle"></div>
+                                <div class="crop-handle t" tabindex="0" role="button" aria-label="Top crop handle"></div>
+                                <div class="crop-handle b" tabindex="0" role="button" aria-label="Bottom crop handle"></div>
+                                <div class="crop-handle l" tabindex="0" role="button" aria-label="Left crop handle"></div>
+                                <div class="crop-handle r" tabindex="0" role="button" aria-label="Right crop handle"></div>
+                                <div class="crop-grid-line h1" aria-hidden="true"></div>
+                                <div class="crop-grid-line h2" aria-hidden="true"></div>
+                                <div class="crop-grid-line v1" aria-hidden="true"></div>
+                                <div class="crop-grid-line v2" aria-hidden="true"></div>
                             </div>
-                            <div class="resizer-fit-box" id="resizerFitOverlay">
-                                <div class="crop-grid-line h1"></div>
-                                <div class="crop-grid-line h2"></div>
-                                <div class="crop-grid-line v1"></div>
-                                <div class="crop-grid-line v2"></div>
+                            <div class="resizer-fit-box" id="resizerFitOverlay" tabindex="0" role="region" aria-label="Resize cut area">
+                                <div class="crop-grid-line h1" aria-hidden="true"></div>
+                                <div class="crop-grid-line h2" aria-hidden="true"></div>
+                                <div class="crop-grid-line v1" aria-hidden="true"></div>
+                                <div class="crop-grid-line v2" aria-hidden="true"></div>
                                 <span class="resizer-fit-hint" id="resizerFitHint">Drag to choose cut area</span>
                             </div>
-                            <svg id="perspectiveSvg">
+                            <svg id="perspectiveSvg" aria-hidden="true">
                                 <polygon id="perspectivePolygon" points="0,0 100,0 100,100 0,100" />
                             </svg>
                             <div id="perspectiveHandles">
-                                <div class="perspective-handle" id="ph-tl"></div>
-                                <div class="perspective-handle" id="ph-tr"></div>
-                                <div class="perspective-handle" id="ph-br"></div>
-                                <div class="perspective-handle" id="ph-bl"></div>
+                                <div class="perspective-handle" id="ph-tl" tabindex="0" role="button" aria-label="Top left perspective corner"></div>
+                                <div class="perspective-handle" id="ph-tr" tabindex="0" role="button" aria-label="Top right perspective corner"></div>
+                                <div class="perspective-handle" id="ph-br" tabindex="0" role="button" aria-label="Bottom right perspective corner"></div>
+                                <div class="perspective-handle" id="ph-bl" tabindex="0" role="button" aria-label="Bottom left perspective corner"></div>
                             </div>
                         </div>
                     </div>
@@ -700,13 +704,13 @@
     <canvas id="appCompressionCanvas"></canvas>
 
     <!-- App JavaScript -->
-    <script type="module" src="js/app.js?v=93"></script>
+    <script type="module" src="js/app.js?v=99"></script>
 
     <!-- PWA Service Worker Registration -->
     <script>
         if ('serviceWorker' in navigator) {
             window.addEventListener('load', () => {
-                navigator.serviceWorker.register('./sw.js').catch(() => {});
+                navigator.serviceWorker.register('./sw.js', { updateViaCache: 'none' }).catch(() => {});
             });
         }
     </script>

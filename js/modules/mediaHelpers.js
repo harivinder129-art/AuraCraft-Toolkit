@@ -3,7 +3,7 @@
    ========================================================================== */
 
 import { STATE } from './state.js?v=87';
-import { blobVault } from './blobVault.js?v=86';
+import { blobVault } from './blobVault.js?v=87';
 
 export function isMobileDevice() {
     return typeof navigator !== 'undefined' && (
@@ -353,6 +353,41 @@ export function prewarmFileBitmap(fileObj) {
         }
     }).catch(() => { }).finally(() => {
         fileObj._prewarmingBitmap = false;
+    });
+}
+
+/**
+ * Adds roving ArrowLeft/ArrowRight/ArrowUp/ArrowDown/Home/End keyboard navigation to tablists & radiogroups.
+ */
+export function bindArrowKeyNav(container, itemSelector, options = {}) {
+    if (!container || typeof container.addEventListener !== 'function') return;
+    const { wrap = true, activateOnMove = true, vertical = false } = options;
+
+    container.addEventListener('keydown', (e) => {
+        const items = Array.from(container.querySelectorAll(itemSelector)).filter(el => !el.disabled);
+        if (items.length === 0) return;
+
+        const currentIdx = items.indexOf(document.activeElement);
+        if (currentIdx === -1) return;
+
+        const nextKey = vertical ? 'ArrowDown' : 'ArrowRight';
+        const prevKey = vertical ? 'ArrowUp' : 'ArrowLeft';
+        let nextIdx = -1;
+
+        if (e.key === nextKey || (!vertical && e.key === 'ArrowDown')) {
+            nextIdx = wrap ? (currentIdx + 1) % items.length : Math.min(items.length - 1, currentIdx + 1);
+        } else if (e.key === prevKey || (!vertical && e.key === 'ArrowUp')) {
+            nextIdx = wrap ? (currentIdx - 1 + items.length) % items.length : Math.max(0, currentIdx - 1);
+        } else if (e.key === 'Home') {
+            nextIdx = 0;
+        } else if (e.key === 'End') {
+            nextIdx = items.length - 1;
+        }
+
+        if (nextIdx === -1 || nextIdx === currentIdx) return;
+        e.preventDefault();
+        items[nextIdx].focus();
+        if (activateOnMove) items[nextIdx].click();
     });
 }
 

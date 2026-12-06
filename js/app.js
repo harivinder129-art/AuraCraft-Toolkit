@@ -4,8 +4,8 @@
 
 import { STATE, DOM } from './modules/state.js?v=87';
 import { initTheme, toggleTheme } from './modules/theme.js?v=87';
-import { blobVault } from './modules/blobVault.js?v=86';
-import { hasFiles } from './modules/mediaHelpers.js?v=92';
+import { blobVault } from './modules/blobVault.js?v=87';
+import { hasFiles, bindArrowKeyNav, showToast } from './modules/mediaHelpers.js?v=93';
 import { debouncedRecalculate } from './modules/compression.js?v=92';
 import {
     setPdfExportCallbacks,
@@ -24,7 +24,7 @@ import {
     initEditEvents,
     openEditInterface,
     resetEdits
-} from './modules/editor.js?v=92';
+} from './modules/editor.js?v=94';
 import {
     setMobileActiveTab,
     initWorkspaceListDelegation,
@@ -34,14 +34,14 @@ import {
     removeFile,
     renderVirtualLayoutPreview,
     navigatePreview
-} from './modules/workspaceUI.js?v=94';
+} from './modules/workspaceUI.js?v=98';
 import {
     handleFileSelection,
     handlePasteEvent,
     handlePasteButtonClick,
     applyBatchQuality,
     processFiles
-} from './modules/intake.js?v=94';
+} from './modules/intake.js?v=97';
 
 if (typeof pdfjsLib !== 'undefined') {
     pdfjsLib.GlobalWorkerOptions.workerSrc = 'lib/pdf.worker.min.js';
@@ -95,7 +95,9 @@ function syncSettingsUI() {
             ? STATE.settings.margin
             : STATE.settings.orientation;
         group.querySelectorAll('.tab-btn').forEach(btn => {
-            btn.classList.toggle('active', btn.getAttribute('data-value') === targetVal);
+            const isMatch = btn.getAttribute('data-value') === targetVal;
+            btn.classList.toggle('active', isMatch);
+            btn.setAttribute('aria-checked', String(isMatch));
         });
     });
 }
@@ -132,8 +134,60 @@ function loadPreferences() {
 /* ==========================================================================
    Initialize & Theme Setup
    ========================================================================== */
+function initOfflineLifecycle() {
+    window.addEventListener('offline', () => {
+        showToast('Offline mode active — PicToPDF keeps running locally on your device.', { duration: 3500 });
+    });
+    window.addEventListener('online', () => {
+        showToast('Back online.', { type: 'success', duration: 2500 });
+    });
+
+    if ('serviceWorker' in navigator) {
+        const hadController = Boolean(navigator.serviceWorker.controller);
+        let notifiedUpdate = false;
+        navigator.serviceWorker.addEventListener('controllerchange', () => {
+            if (!hadController || notifiedUpdate) return;
+            notifiedUpdate = true;
+            showToast('Offline app updated cleanly.', {
+                type: 'success',
+                actionLabel: 'Reload',
+                onAction: () => window.location.reload()
+            });
+        });
+    }
+}
+
+function initLaunchQueueHandler() {
+    if (typeof window === 'undefined' || !('launchQueue' in window) || typeof window.launchQueue?.setConsumer !== 'function') {
+        return;
+    }
+    window.launchQueue.setConsumer(async (launchParams) => {
+        if (!launchParams || !Array.isArray(launchParams.files) || launchParams.files.length === 0) return;
+        const files = [];
+        for (const handle of launchParams.files) {
+            if (handle && typeof handle.getFile === 'function') {
+                try {
+                    files.push(await handle.getFile());
+                } catch (_) { }
+            }
+        }
+        if (files.length > 0) {
+            await processFiles(files);
+        }
+    });
+}
+
 document.addEventListener('DOMContentLoaded', () => {
     blobVault.cleanupStaleRecords().catch(() => { });
+    blobVault.setStorageWarningHandler(() => {
+        showToast('Device storage is low — keeping active files in memory. Export or clear unused pages to stay smooth.', {
+            type: 'warning',
+            duration: 6000
+        });
+    });
+    blobVault.requestPersistentStorage({ onlyStandalone: true }).catch(() => { });
+    initOfflineLifecycle();
+    initLaunchQueueHandler();
     initTheme();
     loadPreferences();
     setPdfExportCallbacks({ updateUIState, setAdvancedSettingsOpen });
@@ -162,6 +216,8 @@ function initEventListeners() {
             setMobileActiveTab('preview');
             renderVirtualLayoutPreview();
         });
+
+        bindArrowKeyNav(document.querySelector('.mobile-segmented-pill'), '.mobile-tab-btn', { activateOnMove: true });
     }
 
     if (DOM.settingsHeader && DOM.settingsCard) {
@@ -359,20 +415,24 @@ function initEventListeners() {
                 DOM.pdfPassword.value = '';
                 STATE.settings.pdfPassword = '';
             }
-            updateUIState();
+            STATE.compiledCache = null;
+            debouncedRecalculate(null, 150);
         });
 
         DOM.pdfPassword.addEventListener('input', (e) => {
             STATE.settings.pdfPassword = e.target.value;
-            updateUIState();
+            STATE.compiledCache = null;
+            debouncedRecalculate(null, 250);
         });
     }
 
     if (DOM.watermarkText) {
         DOM.watermarkText.addEventListener('input', (e) => {
             STATE.settings.watermarkText = e.target.value;
+            STATE.compiledCache = null;
             savePreferences();
-            updateUIState();
+            renderVirtualLayoutPreview();
+            debouncedRecalculate(null, 250);
         });
     }
 
@@ -490,8 +550,12 @@ function setupTabSelectors() {
         const buttons = group.querySelectorAll('.tab-btn');
         buttons.forEach(btn => {
             btn.addEventListener('click', () => {
-                buttons.forEach(b => b.classList.remove('active'));
+                buttons.forEach(b => {
+                    b.classList.remove('active');
+                    b.setAttribute('aria-checked', 'false');
+                });
                 btn.classList.add('active');
+                btn.setAttribute('aria-checked', 'true');
 
                 const value = btn.getAttribute('data-value');
                 if (group.classList.contains('margin-selector')) {
@@ -499,10 +563,12 @@ function setupTabSelectors() {
                 } else {
                     STATE.settings.orientation = value;
                 }
+                STATE.compiledCache = null;
                 savePreferences();
                 updateUIState();
             });
         });
+        bindArrowKeyNav(group, '.tab-btn', { activateOnMove: true });
     });
 }
 

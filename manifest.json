@@ -1,13 +1,17 @@
 {
+  "id": "./",
   "name": "PicToPDF — Premium Image to PDF Studio",
   "short_name": "PicToPDF",
   "description": "Convert images to PDF offline with high fidelity and custom layouts.",
   "start_url": "./index.html",
   "scope": "./",
   "display": "standalone",
+  "display_override": ["standalone", "minimal-ui"],
   "background_color": "#0b0b0d",
   "theme_color": "#0b0b0d",
   "orientation": "any",
+  "prefer_related_applications": false,
+  "categories": ["productivity", "utilities", "photo"],
   "icons": [
     {
       "src": "assets/icons/icon-192.png",
@@ -19,13 +23,56 @@
       "src": "assets/icons/icon-512.png",
       "sizes": "512x512",
       "type": "image/png",
-      "purpose": "any maskable"
+      "purpose": "any"
+    },
+    {
+      "src": "assets/icons/icon-512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "maskable"
     },
     {
       "src": "assets/favicon.svg",
       "sizes": "any",
       "type": "image/svg+xml",
       "purpose": "any"
+    }
+  ],
+  "shortcuts": [
+    {
+      "name": "Dark Studio",
+      "short_name": "Dark",
+      "description": "Open PicToPDF in Dark Theme",
+      "url": "./index.html?theme=dark",
+      "icons": [
+        {
+          "src": "assets/icons/icon-192.png",
+          "sizes": "192x192",
+          "type": "image/png"
+        }
+      ]
+    },
+    {
+      "name": "Light Studio",
+      "short_name": "Light",
+      "description": "Open PicToPDF in Light Theme",
+      "url": "./index.html?theme=light",
+      "icons": [
+        {
+          "src": "assets/icons/icon-192.png",
+          "sizes": "192x192",
+          "type": "image/png"
+        }
+      ]
+    }
+  ],
+  "file_handlers": [
+    {
+      "action": "./index.html",
+      "accept": {
+        "image/*": [".jpg", ".jpeg", ".png", ".webp", ".gif", ".bmp", ".heic", ".heif", ".svg"],
+        "application/pdf": [".pdf"]
+      }
     }
   ]
 }

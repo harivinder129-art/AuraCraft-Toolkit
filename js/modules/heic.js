@@ -2,7 +2,7 @@
    PicToPDF HEIC/HEIF Hardware & WASM Transcoding Engine
    ========================================================================== */
 
-import { isMobileDevice, showToast } from './mediaHelpers.js?v=92';
+import { isMobileDevice, showToast } from './mediaHelpers.js?v=93';
 
 let _nativeHeicSupported = null;
 let _webcodecsHeicSupported = null;
