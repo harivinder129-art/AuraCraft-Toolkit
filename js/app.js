@@ -5,8 +5,8 @@
 import { STATE, DOM } from './modules/state.js?v=87';
 import { initTheme, toggleTheme } from './modules/theme.js?v=87';
 import { blobVault } from './modules/blobVault.js?v=89';
-import { hasFiles, bindArrowKeyNav, showToast } from './modules/mediaHelpers.js?v=94';
-import { debouncedRecalculate } from './modules/compression.js?v=94';
+import { hasFiles, bindArrowKeyNav, initGlobalRangeTouchGuard, showToast } from './modules/mediaHelpers.js?v=95';
+import { debouncedRecalculate } from './modules/compression.js?v=95';
 import {
     setPdfExportCallbacks,
     initStickyMenuAccessibility,
@@ -18,14 +18,14 @@ import {
     saveZipImages,
     downloadSingleImage,
     downloadSinglePDF
-} from './modules/pdfExport.js?v=94';
+} from './modules/pdfExport.js?v=95';
 import {
     isEditModalOpen,
     initEditEvents,
     openEditInterface,
     resetEdits,
     cleanupEditResources
-} from './modules/editor.js?v=96';
+} from './modules/editor.js?v=97';
 import {
     setMobileActiveTab,
     initWorkspaceListDelegation,
@@ -36,14 +36,14 @@ import {
     renderVirtualLayoutPreview,
     navigatePreview,
     cleanupWorkspaceMemoryOnExit
-} from './modules/workspaceUI.js?v=103';
+} from './modules/workspaceUI.js?v=104';
 import {
     handleFileSelection,
     handlePasteEvent,
     handlePasteButtonClick,
     applyBatchQuality,
     processFiles
-} from './modules/intake.js?v=102';
+} from './modules/intake.js?v=103';
 
 if (typeof pdfjsLib !== 'undefined') {
     pdfjsLib.GlobalWorkerOptions.workerSrc = 'lib/pdf.worker.min.js';
@@ -214,6 +214,8 @@ document.addEventListener('DOMContentLoaded', () => {
    Event Bindings
    ========================================================================== */
 function initEventListeners() {
+    initGlobalRangeTouchGuard();
+
     const tabBtnFiles = document.getElementById('tabBtnFiles');
     const tabBtnPreview = document.getElementById('tabBtnPreview');
     if (tabBtnFiles && tabBtnPreview && DOM.imageListCard) {

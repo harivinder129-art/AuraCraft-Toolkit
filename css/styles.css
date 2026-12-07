@@ -102,7 +102,8 @@
 
     /* Shared Canvas & Overlay Tokens (Edit one place to customize across app) */
     --on-accent: #ffffff;
-    --slider-thumb-size: 14px;
+    --slider-track-height: 4px;
+    --slider-thumb-size: 15px;
     --slider-thumb-shadow: 0 1px 4px rgba(0, 0, 0, 0.28);
     --sheet-bg: #ffffff;
     --watermark-color: rgba(140, 140, 145, 0.45);
@@ -299,9 +300,10 @@ input[type="checkbox"] {
     accent-color: var(--accent-solid);
 }
 
-/* Unified Range Slider Base (Controls card compression + Edit modal sliders) */
+/* Unified Range Slider Base (Global control for card compression + Edit Filter + Resizer sliders) */
 input[type="range"] {
     appearance: none;
+    height: var(--slider-track-height);
     border-radius: var(--radius-full);
     background: var(--border-strong);
     outline: none;
@@ -311,6 +313,19 @@ input[type="range"] {
 
 input[type="range"]::-webkit-slider-thumb {
     appearance: none;
+    width: var(--slider-thumb-size);
+    height: var(--slider-thumb-size);
+    border-radius: var(--radius-full);
+    background: var(--slider-thumb-bg);
+    border: var(--border-accent);
+    cursor: pointer;
+    box-shadow: var(--slider-thumb-shadow);
+    transition: transform var(--transition-fast), background-color var(--transition-fast);
+}
+
+input[type="range"]::-moz-range-thumb {
+    width: var(--slider-thumb-size);
+    height: var(--slider-thumb-size);
     border-radius: var(--radius-full);
     background: var(--slider-thumb-bg);
     border: var(--border-accent);
@@ -325,8 +340,16 @@ input[type="range"]:focus-visible::-webkit-slider-thumb {
     background: var(--slider-thumb-bg-hover);
 }
 
+input[type="range"]:hover::-moz-range-thumb,
+input[type="range"]:active::-moz-range-thumb,
+input[type="range"]:focus-visible::-moz-range-thumb {
+    background: var(--slider-thumb-bg-hover);
+}
+
 input[type="range"]::-webkit-slider-thumb:hover,
-input[type="range"]:active::-webkit-slider-thumb {
+input[type="range"]:active::-webkit-slider-thumb,
+input[type="range"]::-moz-range-thumb:hover,
+input[type="range"]:active::-moz-range-thumb {
     transform: scale(1.12);
 }
 
@@ -1174,12 +1197,7 @@ body.has-workspace .unified-workspace-card {
 
 .inline-quality-slider {
     flex: 1;
-    height: 4px;
-}
-
-.inline-quality-slider::-webkit-slider-thumb {
-    width: var(--slider-thumb-size);
-    height: var(--slider-thumb-size);
+    min-width: 0;
 }
 
 .badge.inline-quality-badge {
@@ -1452,15 +1470,10 @@ body.has-workspace .unified-workspace-card {
     transform: rotate(90deg);
 }
 
-/* Filter Range Sliders */
+/* Edit Modal Range Sliders (inherits global height, thumb, colors & touch behavior from input[type="range"]) */
 .custom-slider {
     width: 100%;
-    height: 5px;
-}
-
-.custom-slider::-webkit-slider-thumb {
-    width: 17px;
-    height: 17px;
+    min-width: 0;
 }
 
 /* Virtual PDF Page Layout Preview Canvas */

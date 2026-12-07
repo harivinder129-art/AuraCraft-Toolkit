@@ -9,14 +9,14 @@ import {
     getCustomBaseFilename,
     showToast,
     delay
-} from './mediaHelpers.js?v=94';
+} from './mediaHelpers.js?v=95';
 import {
     qualityRatioCache,
     getQualityCacheBucketKey,
     processQualityRatio,
     getPageDimensionsAndImageBounds,
     getFileSizeFingerprint
-} from './compression.js?v=94';
+} from './compression.js?v=95';
 
 const { jsPDF } = window.jspdf;
 

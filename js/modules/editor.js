@@ -13,8 +13,8 @@ import {
     formatFileSize,
     showToast,
     bindArrowKeyNav
-} from './mediaHelpers.js?v=94';
-import { clearQualityCacheForFile, recalculateEstimatedPDFSize } from './compression.js?v=94';
+} from './mediaHelpers.js?v=95';
+import { clearQualityCacheForFile, recalculateEstimatedPDFSize } from './compression.js?v=95';
 
 let _onUpdateUIState = () => { };
 let _lastFocusedBeforeEdit = null;

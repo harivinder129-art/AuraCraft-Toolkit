@@ -391,3 +391,100 @@ export function bindArrowKeyNav(container, itemSelector, options = {}) {
     });
 }
 
+let _globalRangeTouchGuardInitialized = false;
+
+/**
+ * Globally enforces horizontal-drag commit intent on touchscreens for all <input type="range"> controls
+ * (card compression, Edit Filter, and Edit Resizer sliders) so vertical scrolling never shifts values.
+ */
+export function initGlobalRangeTouchGuard() {
+    if (_globalRangeTouchGuardInitialized || typeof document === 'undefined') return;
+    _globalRangeTouchGuardInitialized = true;
+
+    const sessions = new WeakMap();
+    let activeSlider = null;
+
+    const getRangeTarget = (target) => {
+        if (!target || typeof target.closest !== 'function') return null;
+        return target.closest('input[type="range"]');
+    };
+
+    const finishSession = (slider, cancelled = false) => {
+        if (!slider) return;
+        if (activeSlider === slider) activeSlider = null;
+        const session = sessions.get(slider);
+        if (!session) return;
+        if (session.isTouch && (cancelled || !session.committed)) {
+            slider.value = session.startValue;
+            session.aborted = true;
+        }
+        setTimeout(() => {
+            if (sessions.get(slider) === session) {
+                sessions.delete(slider);
+            }
+        }, 0);
+    };
+
+    document.addEventListener('pointerdown', (e) => {
+        const slider = getRangeTarget(e.target);
+        if (!slider || slider.disabled) return;
+        activeSlider = slider;
+        sessions.set(slider, {
+            pointerId: e.pointerId,
+            isTouch: e.pointerType === 'touch',
+            startValue: slider.value,
+            startX: e.clientX,
+            startY: e.clientY,
+            committed: e.pointerType !== 'touch',
+            aborted: false
+        });
+    }, { capture: true });
+
+    document.addEventListener('pointermove', (e) => {
+        const slider = getRangeTarget(e.target) || activeSlider;
+        if (!slider) return;
+        const session = sessions.get(slider);
+        if (!session || !session.isTouch || session.aborted || session.committed) return;
+        if (session.pointerId !== e.pointerId) return;
+
+        const dx = Math.abs(e.clientX - session.startX);
+        const dy = Math.abs(e.clientY - session.startY);
+        if (dy >= 8 && dy > dx) {
+            session.aborted = true;
+            slider.value = session.startValue;
+        } else if (dx >= 6 && dx >= dy) {
+            session.committed = true;
+        }
+    }, { capture: true });
+
+    const blockUncommittedTouchEvent = (e) => {
+        const slider = getRangeTarget(e.target);
+        if (!slider) return;
+        const session = sessions.get(slider);
+        if (!session || !session.isTouch || session.committed) return;
+        slider.value = session.startValue;
+        e.stopImmediatePropagation();
+    };
+
+    document.addEventListener('input', blockUncommittedTouchEvent, { capture: true });
+    document.addEventListener('change', blockUncommittedTouchEvent, { capture: true });
+
+    document.addEventListener('pointerup', (e) => {
+        finishSession(getRangeTarget(e.target) || activeSlider, false);
+    }, { capture: true });
+    document.addEventListener('pointercancel', (e) => {
+        finishSession(getRangeTarget(e.target) || activeSlider, true);
+    }, { capture: true });
+    document.addEventListener('touchend', (e) => {
+        finishSession(getRangeTarget(e.target) || activeSlider, false);
+    }, { capture: true, passive: true });
+    if (typeof window !== 'undefined') {
+        window.addEventListener('pointerup', () => {
+            if (activeSlider) finishSession(activeSlider, false);
+        }, { capture: true });
+        window.addEventListener('pointercancel', () => {
+            if (activeSlider) finishSession(activeSlider, true);
+        }, { capture: true });
+    }
+}
+

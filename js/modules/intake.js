@@ -11,20 +11,20 @@ import {
     getFastImageDimensions,
     createMicroThumbnail,
     formatFileSize
-} from './mediaHelpers.js?v=94';
+} from './mediaHelpers.js?v=95';
 import {
     getTrueHardwarePowerForHeic,
     prewarmHeicWorker,
     transcodeHeicIfNeeded
-} from './heic.js?v=94';
+} from './heic.js?v=95';
 import {
     updateSizeBadge,
     processQualityRatio,
     getFileSizeFingerprint,
     debouncedRecalculate
-} from './compression.js?v=94';
-import { updateStickyProgress } from './pdfExport.js?v=94';
-import { updateUIState } from './workspaceUI.js?v=103';
+} from './compression.js?v=95';
+import { updateStickyProgress } from './pdfExport.js?v=95';
+import { updateUIState } from './workspaceUI.js?v=104';
 
 /* ==========================================================================
    File Reading & Loading State Mechanics

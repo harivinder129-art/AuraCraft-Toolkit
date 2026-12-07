@@ -11,7 +11,7 @@ import {
     getCurrentBlob,
     showToast,
     formatFileSize
-} from './mediaHelpers.js?v=94';
+} from './mediaHelpers.js?v=95';
 import {
     updateSizeBadge,
     clearQualityCacheForFile,
@@ -20,9 +20,9 @@ import {
     getFileSizeFingerprint,
     debouncedRecalculate,
     recalculateEstimatedPDFSize
-} from './compression.js?v=94';
-import { terminateAllHeicWorkers } from './heic.js?v=94';
-import { closeAllStickyDropdowns } from './pdfExport.js?v=94';
+} from './compression.js?v=95';
+import { terminateAllHeicWorkers } from './heic.js?v=95';
+import { closeAllStickyDropdowns } from './pdfExport.js?v=95';
 
 let _listDelegationInitialized = false;
 let _scrollbarRafId = 0;
@@ -267,11 +267,6 @@ export function initWorkspaceListDelegation(handlers = {}) {
         const slider = e.target.closest('.inline-quality-slider');
         if (!slider) return;
         const session = pointerSliderSessions.get(slider);
-        if (session && session.isTouch && !session.committed) {
-            // Keep slider steady until horizontal touch drag is confirmed (prevents accidental jumps while scrolling)
-            slider.value = String(session.startValue);
-            return;
-        }
         if (session) session.inputChanged = true;
         const ctx = getCardContext(slider);
         if (!ctx) return;
@@ -295,11 +290,6 @@ export function initWorkspaceListDelegation(handlers = {}) {
         const session = pointerSliderSessions.get(slider);
         if (session) {
             session.changeFired = true;
-            if (session.isTouch && !session.committed) {
-                restoreSliderCachedSize(slider, session, { resetValue: true });
-                pointerSliderSessions.delete(slider);
-                return;
-            }
             pointerSliderSessions.delete(slider);
         }
         const ctx = getCardContext(slider);
@@ -332,37 +322,16 @@ export function initWorkspaceListDelegation(handlers = {}) {
         if (!ctx) return;
         activePointerSlider = slider;
         pointerSliderSessions.set(slider, {
-            pointerId: e.pointerId,
-            isTouch: e.pointerType === 'touch',
             startValue: ctx.fileObj.quality || 100,
             prevExactPdfSize: ctx.fileObj.exactPdfSize || null,
             prevFingerprint: ctx.fileObj.sizeFingerprint || null,
-            startX: e.clientX,
-            startY: e.clientY,
-            committed: e.pointerType !== 'touch',
-            aborted: false,
             inputChanged: false,
             changeFired: false
         });
         ctx.itemNode.draggable = false;
         prewarmFileBitmap(ctx.fileObj);
     });
-    list.addEventListener('pointermove', (e) => {
-        const slider = e.target.closest('.inline-quality-slider');
-        if (!slider) return;
-        const session = pointerSliderSessions.get(slider);
-        if (!session || !session.isTouch || session.aborted || session.committed) return;
-        if (session.pointerId !== e.pointerId) return;
-        const dx = Math.abs(e.clientX - session.startX);
-        const dy = Math.abs(e.clientY - session.startY);
-        if (dy >= 8 && dy > dx) {
-            session.aborted = true;
-            restoreSliderCachedSize(slider, session, { resetValue: true });
-        } else if (dx >= 6 && dx >= dy) {
-            session.committed = true;
-        }
-    });
-    const finishPointerSliderGesture = (slider, cancelled = false) => {
+    const finishPointerSliderGesture = (slider) => {
         if (!slider) return;
         if (activePointerSlider === slider) activePointerSlider = null;
         const item = slider.closest('.image-item-node');
@@ -370,15 +339,6 @@ export function initWorkspaceListDelegation(handlers = {}) {
 
         const session = pointerSliderSessions.get(slider);
         if (!session) return;
-        if (cancelled || (session.isTouch && !session.committed)) {
-            restoreSliderCachedSize(slider, session, { resetValue: true });
-            setTimeout(() => {
-                if (pointerSliderSessions.get(slider) === session) {
-                    pointerSliderSessions.delete(slider);
-                }
-            }, 0);
-            return;
-        }
 
         // Recover immediately if user dragged away and dropped back onto the exact starting value (native 'change' does not fire)
         setTimeout(() => {
@@ -390,10 +350,10 @@ export function initWorkspaceListDelegation(handlers = {}) {
         }, 0);
     };
     list.addEventListener('pointerup', (e) => {
-        finishPointerSliderGesture(e.target.closest('.inline-quality-slider') || activePointerSlider, false);
+        finishPointerSliderGesture(e.target.closest('.inline-quality-slider') || activePointerSlider);
     });
     list.addEventListener('pointercancel', (e) => {
-        finishPointerSliderGesture(e.target.closest('.inline-quality-slider') || activePointerSlider, true);
+        finishPointerSliderGesture(e.target.closest('.inline-quality-slider') || activePointerSlider);
     });
     list.addEventListener('pointerout', (e) => {
         const slider = e.target.closest('.inline-quality-slider');
@@ -402,14 +362,14 @@ export function initWorkspaceListDelegation(handlers = {}) {
         if (item) item.draggable = true;
     });
     list.addEventListener('touchend', (e) => {
-        finishPointerSliderGesture(e.target.closest('.inline-quality-slider') || activePointerSlider, false);
+        finishPointerSliderGesture(e.target.closest('.inline-quality-slider') || activePointerSlider);
     }, { passive: true });
     if (typeof window !== 'undefined') {
         window.addEventListener('pointerup', () => {
-            if (activePointerSlider) finishPointerSliderGesture(activePointerSlider, false);
+            if (activePointerSlider) finishPointerSliderGesture(activePointerSlider);
         });
         window.addEventListener('pointercancel', () => {
-            if (activePointerSlider) finishPointerSliderGesture(activePointerSlider, true);
+            if (activePointerSlider) finishPointerSliderGesture(activePointerSlider);
         });
     }
 

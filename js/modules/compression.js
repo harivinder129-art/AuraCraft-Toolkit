@@ -10,7 +10,7 @@ import {
     loadImageElementFromBlob,
     formatFileSize,
     delay
-} from './mediaHelpers.js?v=94';
+} from './mediaHelpers.js?v=95';
 
 export function updateSizeBadge(badge, label, bytes, options = {}) {
     if (!badge) return;

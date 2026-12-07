@@ -10,8 +10,9 @@ import {
     formatFileSize,
     getCustomBaseFilename,
     hasFiles,
-    getFastImageDimensions
-} from '../js/modules/mediaHelpers.js?v=94';
+    getFastImageDimensions,
+    initGlobalRangeTouchGuard
+} from '../js/modules/mediaHelpers.js?v=95';
 import {
     getPageDimensionsAndImageBounds,
     getQualityCacheBucketKey,
@@ -20,7 +21,7 @@ import {
     clearAllCompressionCaches,
     getFileSizeFingerprint,
     qualityRatioCache
-} from '../js/modules/compression.js?v=94';
+} from '../js/modules/compression.js?v=95';
 
 test('PAGE_PRESETS and MARGIN_SIZES expose expected point geometry', () => {
     assert.deepEqual(PAGE_PRESETS.a4, { name: 'A4', width: 595.28, height: 841.89 });
@@ -405,4 +406,59 @@ test('BlobVaultStore coalesces concurrent puts into batch IDB transactions and t
     assert.equal(store.pendingWriteCount, 0);
     assert.equal(store.pendingWriteBytes, 0);
     assert.deepEqual(batchCalls, [['batch-0', 'batch-1', 'batch-2', 'batch-3', 'batch-4']]);
+});
+
+test('initGlobalRangeTouchGuard blocks uncommitted touch scroll inputs while allowing horizontal drags', () => {
+    const listeners = {};
+    const prevDoc = globalThis.document;
+    globalThis.document = {
+        addEventListener: (type, fn) => {
+            if (!listeners[type]) listeners[type] = [];
+            listeners[type].push(fn);
+        }
+    };
+
+    try {
+        initGlobalRangeTouchGuard();
+        const slider = {
+            disabled: false,
+            value: '100',
+            closest: (sel) => (sel === 'input[type="range"]' ? slider : null)
+        };
+        const fire = (type, extra = {}) => {
+            let stopped = false;
+            const ev = {
+                target: slider,
+                pointerId: 1,
+                pointerType: 'touch',
+                clientX: 50,
+                clientY: 100,
+                stopImmediatePropagation: () => { stopped = true; },
+                ...extra
+            };
+            for (const fn of (listeners[type] || [])) fn(ev);
+            return stopped;
+        };
+
+        // Vertical swipe should block input & reset value
+        fire('pointerdown', { clientX: 50, clientY: 100 });
+        slider.value = '42';
+        const vertInputStopped = fire('input');
+        fire('pointermove', { clientX: 51, clientY: 115 });
+        assert.equal(vertInputStopped, true);
+        assert.equal(slider.value, '100');
+        fire('pointerup');
+
+        // Horizontal swipe >= 6px should commit and let input through
+        fire('pointerdown', { pointerId: 2, clientX: 50, clientY: 100 });
+        fire('pointermove', { pointerId: 2, clientX: 60, clientY: 101 });
+        slider.value = '75';
+        const horizInputStopped = fire('input');
+        assert.equal(horizInputStopped, false);
+        assert.equal(slider.value, '75');
+        fire('pointerup', { pointerId: 2 });
+    } finally {
+        if (prevDoc === undefined) delete globalThis.document;
+        else globalThis.document = prevDoc;
+    }
 });
