@@ -5,21 +5,22 @@ import path from 'node:path';
 import vm from 'node:vm';
 
 import { STATE, PAGE_PRESETS, MARGIN_SIZES } from '../js/modules/state.js?v=87';
-import { BlobVaultStore } from '../js/modules/blobVault.js?v=87';
+import { BlobVaultStore } from '../js/modules/blobVault.js?v=89';
 import {
     formatFileSize,
     getCustomBaseFilename,
     hasFiles,
     getFastImageDimensions
-} from '../js/modules/mediaHelpers.js?v=93';
+} from '../js/modules/mediaHelpers.js?v=94';
 import {
     getPageDimensionsAndImageBounds,
     getQualityCacheBucketKey,
     evictQualityCacheBucket,
     clearQualityCacheForFile,
+    clearAllCompressionCaches,
     getFileSizeFingerprint,
     qualityRatioCache
-} from '../js/modules/compression.js?v=92';
+} from '../js/modules/compression.js?v=94';
 
 test('PAGE_PRESETS and MARGIN_SIZES expose expected point geometry', () => {
     assert.deepEqual(PAGE_PRESETS.a4, { name: 'A4', width: 595.28, height: 841.89 });
@@ -200,6 +201,52 @@ test('BlobVaultStore triggers single storage warning on QuotaExceededError after
     assert.equal(store.getStorageHealth().fallbackCount, 2);
 });
 
+test('BlobVaultStore.clearSessionOnExit clears RAM caches, marks closed session, and clearAllCompressionCaches revokes all URLs', async () => {
+    const prevDesc = Object.getOwnPropertyDescriptor(globalThis, 'localStorage');
+    const memStorage = new Map();
+    Object.defineProperty(globalThis, 'localStorage', {
+        configurable: true,
+        writable: true,
+        value: {
+            getItem: (k) => (memStorage.has(k) ? memStorage.get(k) : null),
+            setItem: (k, v) => memStorage.set(k, String(v)),
+            removeItem: (k) => memStorage.delete(k)
+        }
+    });
+    try {
+        const store = new BlobVaultStore();
+        let deletedSessionRecords = 0;
+        store._deleteMatchingFromDb = async (predicate) => {
+            const matched = predicate({ key: 'cur-1', sessionId: 'other-tab', createdAt: Date.now() });
+            assert.equal(matched, false);
+            deletedSessionRecords++;
+            return { deletedCount: 1, scannedCount: 1, completed: true };
+        };
+
+        await store.put('temp-1', new Blob([new Uint8Array(512)], { type: 'image/jpeg' }));
+        assert.equal(store.getStorageHealth().fallbackCount, 1);
+
+        await store.clearSessionOnExit();
+        const health = store.getStorageHealth();
+        assert.equal(health.hotCount, 0);
+        assert.equal(health.fallbackCount, 0);
+        assert.equal(health.persistedCount, 0);
+        assert.equal(deletedSessionRecords, 1);
+        const closed = JSON.parse(globalThis.localStorage.getItem('pictopdf_closed_vault_sessions_v1') || '[]');
+        assert.equal(Array.isArray(closed) && closed.length, 1);
+
+        let revokedCount = 0;
+        qualityRatioCache.set('bucket-exit-1', new Map([[80, { revoke: () => { revokedCount++; } }]]));
+        qualityRatioCache.set('bucket-exit-2', new Map([[70, { revoke: () => { revokedCount++; } }]]));
+        clearAllCompressionCaches();
+        assert.equal(qualityRatioCache.size, 0);
+        assert.equal(revokedCount, 2);
+    } finally {
+        if (prevDesc) Object.defineProperty(globalThis, 'localStorage', prevDesc);
+        else delete globalThis.localStorage;
+    }
+});
+
 test('PWA manifest.json and sw.js precache all app files accurately without broken asset links', () => {
     const rootDir = path.resolve(path.dirname(new URL(import.meta.url).pathname.replace(/^\/([A-Za-z]:)/, '$1')), '..');
     const manifest = JSON.parse(fs.readFileSync(path.join(rootDir, 'manifest.json'), 'utf8'));
@@ -336,4 +383,26 @@ test('sw.js handles partial optional install failures, cleans old caches, and se
     const missingResp = await missingRespPromise;
     assert.equal(missingResp instanceof Response, true);
     assert.equal(missingResp.status, 503);
+});
+
+test('BlobVaultStore coalesces concurrent puts into batch IDB transactions and tracks pending bytes', async () => {
+    const store = new BlobVaultStore();
+    const batchCalls = [];
+    store._openDb = async () => ({ mockDb: true });
+    store._writeRecordsBatchToDb = async (_db, entries) => {
+        batchCalls.push(entries.map(e => e.key));
+        return { ok: true, isQuota: false };
+    };
+
+    const blobs = Array.from({ length: 5 }, (_, i) =>
+        new Blob([new Uint8Array(1024 * (i + 1))], { type: 'image/jpeg' })
+    );
+    const promises = blobs.map((blob, i) => store.put(`batch-${i}`, blob));
+    assert.equal(store.pendingWriteCount, 5);
+    assert.equal(store.pendingWriteBytes, 15360);
+
+    await Promise.all(promises);
+    assert.equal(store.pendingWriteCount, 0);
+    assert.equal(store.pendingWriteBytes, 0);
+    assert.deepEqual(batchCalls, [['batch-0', 'batch-1', 'batch-2', 'batch-3', 'batch-4']]);
 });

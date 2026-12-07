@@ -3,7 +3,7 @@
    ========================================================================== */
 
 import { STATE, DOM, PAGE_PRESETS, MARGIN_SIZES } from './state.js?v=87';
-import { blobVault } from './blobVault.js?v=87';
+import { blobVault } from './blobVault.js?v=89';
 import {
     hasFiles,
     prewarmFileBitmap,
@@ -11,16 +11,18 @@ import {
     getCurrentBlob,
     showToast,
     formatFileSize
-} from './mediaHelpers.js?v=93';
+} from './mediaHelpers.js?v=94';
 import {
     updateSizeBadge,
     clearQualityCacheForFile,
+    clearAllCompressionCaches,
     processQualityRatio,
     getFileSizeFingerprint,
     debouncedRecalculate,
     recalculateEstimatedPDFSize
-} from './compression.js?v=92';
-import { closeAllStickyDropdowns } from './pdfExport.js?v=92';
+} from './compression.js?v=94';
+import { terminateAllHeicWorkers } from './heic.js?v=94';
+import { closeAllStickyDropdowns } from './pdfExport.js?v=94';
 
 let _listDelegationInitialized = false;
 let _scrollbarRafId = 0;
@@ -223,10 +225,54 @@ export function initWorkspaceListDelegation(handlers = {}) {
         updateUIState({ activeOnly: true });
     });
 
+    const SLIDER_NAV_KEYS = new Set([
+        'ArrowLeft', 'ArrowRight', 'ArrowUp', 'ArrowDown',
+        'PageUp', 'PageDown', 'Home', 'End'
+    ]);
+    const pointerSliderSessions = new WeakMap();
+    const keySliderGuards = new WeakMap();
+    let activePointerSlider = null;
+
+    const restoreSliderCachedSize = (slider, session, { resetValue = false } = {}) => {
+        if (!slider || !session) return;
+        const ctx = getCardContext(slider);
+        if (!ctx) return;
+        if (resetValue) {
+            slider.value = String(session.startValue);
+            ctx.fileObj.quality = session.startValue;
+            const badge = ctx.itemNode.querySelector('.inline-quality-badge');
+            if (badge) badge.textContent = session.startValue === 100 ? 'Original' : `${session.startValue}%`;
+        }
+        const currentFp = getFileSizeFingerprint(ctx.fileObj);
+        if (session.prevExactPdfSize && session.prevFingerprint === currentFp) {
+            ctx.fileObj.exactPdfSize = session.prevExactPdfSize;
+            ctx.fileObj.sizeFingerprint = session.prevFingerprint;
+            const sizeBadge = ctx.itemNode.querySelector('.individual-pdf-size-badge');
+            if (sizeBadge) updateSizeBadge(sizeBadge, 'Size', session.prevExactPdfSize);
+            if (DOM.estimatedPdfSize) {
+                if (STATE.files.every(f => f.exactPdfSize && f.sizeFingerprint === getFileSizeFingerprint(f))) {
+                    const totalBytes = STATE.files.reduce((sum, f) => sum + (f.exactPdfSize || 0), 0);
+                    updateSizeBadge(DOM.estimatedPdfSize, 'Total Estimate Size', totalBytes);
+                } else {
+                    updateSizeBadge(DOM.estimatedPdfSize, 'Total Estimate Size', 'wait');
+                }
+            }
+        } else {
+            debouncedRecalculate(ctx.index, 0);
+        }
+    };
+
     // ZERO CPU/GPU work on 'input' for 120 FPS buttery smooth sliding on mobile touchscreens and low-spec PCs
     list.addEventListener('input', (e) => {
         const slider = e.target.closest('.inline-quality-slider');
         if (!slider) return;
+        const session = pointerSliderSessions.get(slider);
+        if (session && session.isTouch && !session.committed) {
+            // Keep slider steady until horizontal touch drag is confirmed (prevents accidental jumps while scrolling)
+            slider.value = String(session.startValue);
+            return;
+        }
+        if (session) session.inputChanged = true;
         const ctx = getCardContext(slider);
         if (!ctx) return;
         const val = parseInt(slider.value, 10);
@@ -242,13 +288,32 @@ export function initWorkspaceListDelegation(handlers = {}) {
         if (DOM.estimatedPdfSize) updateSizeBadge(DOM.estimatedPdfSize, 'Total Estimate Size', 'wait');
     });
 
-    // Trigger compression strictly on 'change' (when user lifts finger or releases pointer)
+    // Trigger compression on 'change', debouncing held keyboard arrow keys until key release
     list.addEventListener('change', (e) => {
         const slider = e.target.closest('.inline-quality-slider');
         if (!slider) return;
+        const session = pointerSliderSessions.get(slider);
+        if (session) {
+            session.changeFired = true;
+            if (session.isTouch && !session.committed) {
+                restoreSliderCachedSize(slider, session, { resetValue: true });
+                pointerSliderSessions.delete(slider);
+                return;
+            }
+            pointerSliderSessions.delete(slider);
+        }
         const ctx = getCardContext(slider);
+        const targetIdx = ctx ? ctx.index : parseInt(slider.getAttribute('data-index'), 10);
+        const ks = keySliderGuards.get(slider);
+        if (ks && ks.active) {
+            ks.changed = true;
+            ks.targetIndex = targetIdx;
+            // Hold off heavy Canvas re-encoding while arrow key repeat is in flight; keyup flushes at 0ms
+            debouncedRecalculate(targetIdx, 600);
+            return;
+        }
         syncGlobalQualityDropdown();
-        debouncedRecalculate(ctx ? ctx.index : parseInt(slider.getAttribute('data-index'), 10), 0);
+        debouncedRecalculate(targetIdx, 0);
     });
 
     const handleSliderPrewarm = (e) => {
@@ -265,19 +330,123 @@ export function initWorkspaceListDelegation(handlers = {}) {
         if (!slider) return;
         const ctx = getCardContext(slider);
         if (!ctx) return;
+        activePointerSlider = slider;
+        pointerSliderSessions.set(slider, {
+            pointerId: e.pointerId,
+            isTouch: e.pointerType === 'touch',
+            startValue: ctx.fileObj.quality || 100,
+            prevExactPdfSize: ctx.fileObj.exactPdfSize || null,
+            prevFingerprint: ctx.fileObj.sizeFingerprint || null,
+            startX: e.clientX,
+            startY: e.clientY,
+            committed: e.pointerType !== 'touch',
+            aborted: false,
+            inputChanged: false,
+            changeFired: false
+        });
         ctx.itemNode.draggable = false;
         prewarmFileBitmap(ctx.fileObj);
     });
-    const restoreCardDraggable = (e) => {
+    list.addEventListener('pointermove', (e) => {
+        const slider = e.target.closest('.inline-quality-slider');
+        if (!slider) return;
+        const session = pointerSliderSessions.get(slider);
+        if (!session || !session.isTouch || session.aborted || session.committed) return;
+        if (session.pointerId !== e.pointerId) return;
+        const dx = Math.abs(e.clientX - session.startX);
+        const dy = Math.abs(e.clientY - session.startY);
+        if (dy >= 8 && dy > dx) {
+            session.aborted = true;
+            restoreSliderCachedSize(slider, session, { resetValue: true });
+        } else if (dx >= 6 && dx >= dy) {
+            session.committed = true;
+        }
+    });
+    const finishPointerSliderGesture = (slider, cancelled = false) => {
+        if (!slider) return;
+        if (activePointerSlider === slider) activePointerSlider = null;
+        const item = slider.closest('.image-item-node');
+        if (item) item.draggable = true;
+
+        const session = pointerSliderSessions.get(slider);
+        if (!session) return;
+        if (cancelled || (session.isTouch && !session.committed)) {
+            restoreSliderCachedSize(slider, session, { resetValue: true });
+            setTimeout(() => {
+                if (pointerSliderSessions.get(slider) === session) {
+                    pointerSliderSessions.delete(slider);
+                }
+            }, 0);
+            return;
+        }
+
+        // Recover immediately if user dragged away and dropped back onto the exact starting value (native 'change' does not fire)
+        setTimeout(() => {
+            if (pointerSliderSessions.get(slider) !== session) return;
+            pointerSliderSessions.delete(slider);
+            if (!session.changeFired && session.inputChanged) {
+                restoreSliderCachedSize(slider, session, { resetValue: false });
+            }
+        }, 0);
+    };
+    list.addEventListener('pointerup', (e) => {
+        finishPointerSliderGesture(e.target.closest('.inline-quality-slider') || activePointerSlider, false);
+    });
+    list.addEventListener('pointercancel', (e) => {
+        finishPointerSliderGesture(e.target.closest('.inline-quality-slider') || activePointerSlider, true);
+    });
+    list.addEventListener('pointerout', (e) => {
         const slider = e.target.closest('.inline-quality-slider');
         if (!slider) return;
         const item = slider.closest('.image-item-node');
         if (item) item.draggable = true;
+    });
+    list.addEventListener('touchend', (e) => {
+        finishPointerSliderGesture(e.target.closest('.inline-quality-slider') || activePointerSlider, false);
+    }, { passive: true });
+    if (typeof window !== 'undefined') {
+        window.addEventListener('pointerup', () => {
+            if (activePointerSlider) finishPointerSliderGesture(activePointerSlider, false);
+        });
+        window.addEventListener('pointercancel', () => {
+            if (activePointerSlider) finishPointerSliderGesture(activePointerSlider, true);
+        });
+    }
+
+    const flushKeyboardSlider = (slider) => {
+        const ks = keySliderGuards.get(slider);
+        if (!ks || !ks.active) return;
+        ks.active = false;
+        const ctx = getCardContext(slider);
+        const idx = ctx ? ctx.index : ks.targetIndex;
+        if (ks.changed || (ctx && !ctx.fileObj.exactPdfSize)) {
+            ks.changed = false;
+            syncGlobalQualityDropdown();
+            debouncedRecalculate(idx, 0);
+        }
     };
-    list.addEventListener('pointerup', restoreCardDraggable);
-    list.addEventListener('pointercancel', restoreCardDraggable);
-    list.addEventListener('pointerout', restoreCardDraggable);
-    list.addEventListener('touchend', restoreCardDraggable, { passive: true });
+    list.addEventListener('keydown', (e) => {
+        const slider = e.target.closest('.inline-quality-slider');
+        if (!slider || !SLIDER_NAV_KEYS.has(e.key)) return;
+        const ctx = getCardContext(slider);
+        let ks = keySliderGuards.get(slider);
+        if (!ks) {
+            ks = { active: false, changed: false, targetIndex: null };
+            keySliderGuards.set(slider, ks);
+        }
+        ks.active = true;
+        ks.targetIndex = ctx ? ctx.index : parseInt(slider.getAttribute('data-index'), 10);
+    });
+    list.addEventListener('keyup', (e) => {
+        const slider = e.target.closest('.inline-quality-slider');
+        if (!slider || !SLIDER_NAV_KEYS.has(e.key)) return;
+        flushKeyboardSlider(slider);
+    });
+    list.addEventListener('focusout', (e) => {
+        const slider = e.target.closest('.inline-quality-slider');
+        if (!slider) return;
+        flushKeyboardSlider(slider);
+    });
 
     // Delegated card drag-and-drop sorting
     list.addEventListener('dragstart', (e) => {
@@ -687,9 +856,9 @@ function syncImageCardElement(item, fileObj, index, totalCount) {
         const sizeIsCurrent = fileObj.exactPdfSize &&
             fileObj.sizeFingerprint === getFileSizeFingerprint(fileObj);
         if (sizeIsCurrent) {
-            updateSizeBadge(sizeBadge, 'Size', fileObj.exactPdfSize);
+            updateSizeBadge(sizeBadge, 'Size', fileObj.exactPdfSize, { animate: false });
         } else {
-            updateSizeBadge(sizeBadge, 'Size', 'wait');
+            updateSizeBadge(sizeBadge, 'Size', 'wait', { animate: false });
         }
     }
 
@@ -765,12 +934,35 @@ export function renderUploadedGrid() {
         if (!activeKeys.has(key)) node.remove();
     });
 
-    desiredNodes.forEach((item, index) => {
-        const currentAtIdx = list.children[index];
-        if (currentAtIdx !== item) {
-            list.insertBefore(item, currentAtIdx || null);
+    let appendStart = -1;
+    const childCount = list.children.length;
+    if (desiredNodes.length > childCount) {
+        let existingPrefixMatch = true;
+        for (let i = 0; i < childCount; i++) {
+            if (list.children[i] !== desiredNodes[i]) {
+                existingPrefixMatch = false;
+                break;
+            }
         }
-    });
+        if (existingPrefixMatch) {
+            appendStart = childCount;
+        }
+    }
+
+    if (appendStart !== -1 && appendStart < desiredNodes.length && typeof document.createDocumentFragment === 'function') {
+        const frag = document.createDocumentFragment();
+        for (let i = appendStart; i < desiredNodes.length; i++) {
+            frag.appendChild(desiredNodes[i]);
+        }
+        list.appendChild(frag);
+    } else {
+        desiredNodes.forEach((item, index) => {
+            const currentAtIdx = list.children[index];
+            if (currentAtIdx !== item) {
+                list.insertBefore(item, currentAtIdx || null);
+            }
+        });
+    }
 
     if (newNodes.length > 0 && typeof lucide !== 'undefined') {
         lucide.createIcons({ nodes: newNodes });
@@ -977,5 +1169,19 @@ export function navigatePreview(dir) {
     if (STATE.files.length === 0) return;
     STATE.activePageIdx = Math.max(0, Math.min(STATE.files.length - 1, STATE.activePageIdx + dir));
     updateUIState({ activeOnly: true });
+}
+
+export function cleanupWorkspaceMemoryOnExit() {
+    flushUndoStash();
+    for (let i = 0; i < STATE.files.length; i++) {
+        revokeFileObjectUrls(STATE.files[i]);
+    }
+    STATE.files = [];
+    STATE.activePageIdx = 0;
+    STATE.compiledCache = null;
+    revokeActiveLayoutPreviewUrl();
+    clearAllCompressionCaches();
+    terminateAllHeicWorkers();
+    blobVault.clearSessionOnExit();
 }
 

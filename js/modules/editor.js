@@ -13,8 +13,8 @@ import {
     formatFileSize,
     showToast,
     bindArrowKeyNav
-} from './mediaHelpers.js?v=93';
-import { clearQualityCacheForFile, recalculateEstimatedPDFSize } from './compression.js?v=92';
+} from './mediaHelpers.js?v=94';
+import { clearQualityCacheForFile, recalculateEstimatedPDFSize } from './compression.js?v=94';
 
 let _onUpdateUIState = () => { };
 let _lastFocusedBeforeEdit = null;
@@ -71,6 +71,24 @@ function clearEditSessionSource() {
         _editSessionSource.canvas.height = 0;
     }
     _editSessionSource = { key: null, canvas: null, natW: 0, natH: 0 };
+}
+
+export function cleanupEditResources() {
+    editPreviewGeneration++;
+    if (editPreviewFrame !== null && typeof cancelAnimationFrame === 'function') {
+        cancelAnimationFrame(editPreviewFrame);
+        editPreviewFrame = null;
+    }
+    if (editPreviewTimer !== null) {
+        clearTimeout(editPreviewTimer);
+        editPreviewTimer = null;
+    }
+    if (editPreviewObjectUrl && editPreviewObjectUrl.startsWith('blob:')) {
+        try { URL.revokeObjectURL(editPreviewObjectUrl); } catch (_) { }
+    }
+    editPreviewObjectUrl = null;
+    editState.index = -1;
+    clearEditSessionSource();
 }
 
 function getEditFilterCss() {

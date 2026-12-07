@@ -10,10 +10,11 @@ import {
     loadImageElementFromBlob,
     formatFileSize,
     delay
-} from './mediaHelpers.js?v=93';
+} from './mediaHelpers.js?v=94';
 
-export function updateSizeBadge(badge, label, bytes) {
+export function updateSizeBadge(badge, label, bytes, options = {}) {
     if (!badge) return;
+    const { animate = true } = options;
 
     const isWaiting = typeof bytes === 'string' && bytes.toLowerCase() === 'wait';
     const formatted = isWaiting ? 'wait' : (typeof bytes === 'number' ? formatFileSize(bytes) : String(bytes || ''));
@@ -31,6 +32,7 @@ export function updateSizeBadge(badge, label, bytes) {
         badge.classList.remove('badge-waiting');
     }
 
+    let valueChanged = true;
     if (!labelEl || !numberEl || !unitEl) {
         badge.innerHTML = `
             <span class="size-label">${label}</span>
@@ -42,11 +44,13 @@ export function updateSizeBadge(badge, label, bytes) {
         unitEl = badge.querySelector('.size-unit');
     } else {
         labelEl.textContent = `${label}:`;
-        const valueChanged = numberEl.textContent !== number || unitEl.textContent !== unit;
+        valueChanged = numberEl.textContent !== number || unitEl.textContent !== unit;
+        if (!valueChanged) return;
         numberEl.textContent = number;
         unitEl.textContent = unit;
-        if (!valueChanged) return;
     }
+
+    if (!animate) return;
 
     if (badge._sizeAnimationTimer) {
         clearTimeout(badge._sizeAnimationTimer);
@@ -88,6 +92,10 @@ export function evictQualityCacheBucket(bucketKey) {
     if (!bucket) return;
     qualityRatioCache.delete(bucketKey);
     for (const entryPromise of bucket.values()) {
+        if (entryPromise && typeof entryPromise.revoke === 'function') {
+            try { entryPromise.revoke(); } catch (_) { }
+            continue;
+        }
         Promise.resolve(entryPromise).then((res) => {
             if (res && typeof res.revoke === 'function') res.revoke();
         }).catch(() => { });
@@ -515,30 +523,99 @@ export function getFileSizeFingerprint(fileObj) {
 
 let sizeBadgeUpdateFrame = null;
 let imageEstimateGeneration = 0;
+const _dirtyBadgeIndexes = new Set();
 
-export function scheduleSizeBadgeUpdates() {
+export function clearAllCompressionCaches() {
+    imageEstimateGeneration++;
+    _dirtyBadgeIndexes.clear();
+    if (_recalcDebounceTimer !== null) {
+        clearTimeout(_recalcDebounceTimer);
+        _recalcDebounceTimer = null;
+    }
+    if (sizeBadgeUpdateFrame !== null && typeof cancelAnimationFrame === 'function') {
+        cancelAnimationFrame(sizeBadgeUpdateFrame);
+        sizeBadgeUpdateFrame = null;
+    }
+    if (_sharedCanvasCleanupTimer) {
+        clearTimeout(_sharedCanvasCleanupTimer);
+        _sharedCanvasCleanupTimer = null;
+    }
+    if (_sharedOffscreenCanvas) {
+        try {
+            _sharedOffscreenCanvas.width = 0;
+            _sharedOffscreenCanvas.height = 0;
+        } catch (_) { }
+        _sharedOffscreenCanvas = null;
+        _sharedCtx = null;
+    }
+    if (_sharedDomCleanupTimer) {
+        clearTimeout(_sharedDomCleanupTimer);
+        _sharedDomCleanupTimer = null;
+    }
+    if (_sharedDomCanvas) {
+        try {
+            _sharedDomCanvas.width = 0;
+            _sharedDomCanvas.height = 0;
+        } catch (_) { }
+    }
+    for (const key of Array.from(qualityRatioCache.keys())) {
+        evictQualityCacheBucket(key);
+    }
+}
+
+export function scheduleSizeBadgeUpdates(dirtyIndex = null) {
+    if (dirtyIndex !== null && dirtyIndex !== undefined) {
+        _dirtyBadgeIndexes.add(dirtyIndex);
+    }
     if (sizeBadgeUpdateFrame !== null) return;
     sizeBadgeUpdateFrame = requestAnimationFrame(() => {
         sizeBadgeUpdateFrame = null;
-        updateIndividualSizeBadges();
+        if (_dirtyBadgeIndexes.size > 0 && _dirtyBadgeIndexes.size < 24 && DOM.imageListContainer) {
+            const batchIndices = Array.from(_dirtyBadgeIndexes);
+            _dirtyBadgeIndexes.clear();
+            const animate = batchIndices.length <= 4;
+            for (let i = 0; i < batchIndices.length; i++) {
+                const idx = batchIndices[i];
+                const fileObj = STATE.files[idx];
+                const badge = DOM.imageListContainer.querySelector(`.individual-pdf-size-badge[data-index="${idx}"]`);
+                if (fileObj && badge) {
+                    const sizeIsCurrent = fileObj.exactPdfSize &&
+                        fileObj.sizeFingerprint === getFileSizeFingerprint(fileObj);
+                    updateSizeBadge(badge, 'Size', sizeIsCurrent ? fileObj.exactPdfSize : 'wait', { animate });
+                }
+            }
+        } else {
+            _dirtyBadgeIndexes.clear();
+            updateIndividualSizeBadges({ animate: false });
+        }
         updateEstimatedTotalFromIndividualSizes();
     });
 }
 
 async function processStaleIndexesInBatches(indexes, generation) {
     const batchSize = getCanvasConcurrency();
+    let lastUiFlushMs = performance.now();
+    let processedSinceYield = 0;
+
     for (let start = 0; start < indexes.length; start += batchSize) {
         if (generation !== imageEstimateGeneration) return;
         const batch = indexes.slice(start, start + batchSize);
         await Promise.all(batch.map(index =>
-            calculateSingleImagePdfSize(STATE.files[index], index, generation)
+            calculateSingleImagePdfSize(STATE.files[index], index, generation, false)
         ));
-        await new Promise(resolve => requestAnimationFrame(resolve));
+        processedSinceYield += batch.length;
+        const now = performance.now();
+        if (processedSinceYield >= 8 || now - lastUiFlushMs >= 80) {
+            lastUiFlushMs = now;
+            processedSinceYield = 0;
+            scheduleSizeBadgeUpdates();
+            await new Promise(resolve => requestAnimationFrame(resolve));
+        }
     }
     scheduleSizeBadgeUpdates();
 }
 
-async function calculateSingleImagePdfSize(fileObj, index, generation) {
+async function calculateSingleImagePdfSize(fileObj, index, generation, notifyUi = true) {
     if (!fileObj || generation !== imageEstimateGeneration) return;
     const quality = fileObj.quality || 100;
     const processedImage = await processQualityRatio(
@@ -556,7 +633,10 @@ async function calculateSingleImagePdfSize(fileObj, index, generation) {
     if (STATE.files[index] === fileObj && getFileSizeFingerprint(fileObj) === fingerprint) {
         fileObj.exactPdfSize = exactSize;
         fileObj.sizeFingerprint = fingerprint;
-        scheduleSizeBadgeUpdates();
+        _dirtyBadgeIndexes.add(index);
+        if (notifyUi) {
+            scheduleSizeBadgeUpdates(index);
+        }
     }
 }
 
@@ -633,8 +713,9 @@ export function recalculateEstimatedPDFSize(targetIndex = null) {
     }
 }
 
-export function updateIndividualSizeBadges() {
+export function updateIndividualSizeBadges(options = {}) {
     const badges = DOM.imageListContainer.querySelectorAll('.individual-pdf-size-badge');
+    const animate = options.animate !== undefined ? options.animate : badges.length <= 8;
     badges.forEach(badge => {
         const idx = parseInt(badge.getAttribute('data-index'));
         const fileObj = STATE.files[idx];
@@ -642,9 +723,9 @@ export function updateIndividualSizeBadges() {
             const sizeIsCurrent = fileObj.exactPdfSize &&
                 fileObj.sizeFingerprint === getFileSizeFingerprint(fileObj);
             if (sizeIsCurrent) {
-                updateSizeBadge(badge, 'Size', fileObj.exactPdfSize);
+                updateSizeBadge(badge, 'Size', fileObj.exactPdfSize, { animate });
             } else {
-                updateSizeBadge(badge, 'Size', 'wait');
+                updateSizeBadge(badge, 'Size', 'wait', { animate });
             }
         }
     });

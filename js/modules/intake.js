@@ -3,7 +3,7 @@
    ========================================================================== */
 
 import { STATE, DOM } from './state.js?v=87';
-import { blobVault } from './blobVault.js?v=87';
+import { blobVault } from './blobVault.js?v=89';
 import {
     isMobileDevice,
     closeAllCachedBitmaps,
@@ -11,20 +11,20 @@ import {
     getFastImageDimensions,
     createMicroThumbnail,
     formatFileSize
-} from './mediaHelpers.js?v=93';
+} from './mediaHelpers.js?v=94';
 import {
     getTrueHardwarePowerForHeic,
     prewarmHeicWorker,
     transcodeHeicIfNeeded
-} from './heic.js?v=92';
+} from './heic.js?v=94';
 import {
     updateSizeBadge,
     processQualityRatio,
     getFileSizeFingerprint,
     debouncedRecalculate
-} from './compression.js?v=92';
-import { updateStickyProgress } from './pdfExport.js?v=92';
-import { updateUIState } from './workspaceUI.js?v=98';
+} from './compression.js?v=94';
+import { updateStickyProgress } from './pdfExport.js?v=94';
+import { updateUIState } from './workspaceUI.js?v=103';
 
 /* ==========================================================================
    File Reading & Loading State Mechanics
@@ -310,7 +310,7 @@ export async function processPdfFile(file) {
 // Optimized Modern Image Processing Pipeline:
 // Tier 0 (Native) -> Tier 0.5 (WebCodecs Hardware) -> Tier 1 (WASM SIMD + Shared Module Pool) -> Tier 2/3 Fallbacks
 export async function processSingleImageFile(file, options = {}) {
-    const { silentToast = false } = options;
+    const { silentToast = false, deferSizeCalc = false } = options;
     let fileToProcess = file;
     let resolvedType = file.type;
     let heicDims = null;
@@ -366,8 +366,10 @@ export async function processSingleImageFile(file, options = {}) {
     if (isHeicConverted) {
         origBlobKey = `orig-${recordId}`;
         const putPromise = blobVault.put(origBlobKey, fileToProcess);
-        const backpressureLimit = isMobileDevice() ? 4 : 8;
-        if (blobVault.pendingWriteCount >= backpressureLimit) {
+        const isMobile = isMobileDevice();
+        const maxPendingCount = isMobile ? 16 : 32;
+        const maxPendingBytes = isMobile ? 28 * 1024 * 1024 : 96 * 1024 * 1024;
+        if (blobVault.pendingWriteCount >= maxPendingCount || blobVault.pendingWriteBytes >= maxPendingBytes) {
             await putPromise;
         } else {
             putPromise.catch(() => { });
@@ -400,6 +402,11 @@ export async function processSingleImageFile(file, options = {}) {
 
     const isJpeg = (resolvedType === 'image/jpeg' || resolvedType === 'image/jpg');
     if (!isJpeg) {
+        if (deferSizeCalc) {
+            fileRecord.exactPdfSize = null;
+            fileRecord.sizeFingerprint = null;
+            return [fileRecord];
+        }
         try {
             const processed = await processQualityRatio(
                 null,
@@ -465,6 +472,35 @@ export async function processFiles(files) {
         ? `Processing 1 of ${validFiles.length}...`
         : 'Processing file...');
 
+    let lastProgressUpdateMs = 0;
+    let progressRafId = 0;
+    const scheduleProgressText = (completed, total, force = false) => {
+        if (!DOM.stickyProgressText || total <= 1) return;
+        const now = performance.now();
+        if (!force && now - lastProgressUpdateMs < 80) {
+            if (!progressRafId && typeof requestAnimationFrame === 'function') {
+                progressRafId = requestAnimationFrame(() => {
+                    progressRafId = 0;
+                    lastProgressUpdateMs = performance.now();
+                    if (DOM.stickyProgressText) {
+                        DOM.stickyProgressText.textContent = completed > 0
+                            ? `Processed ${completed} of ${total}...`
+                            : `Processing ${total} images...`;
+                    }
+                });
+            }
+            return;
+        }
+        if (progressRafId && typeof cancelAnimationFrame === 'function') {
+            cancelAnimationFrame(progressRafId);
+            progressRafId = 0;
+        }
+        lastProgressUpdateMs = now;
+        DOM.stickyProgressText.textContent = completed > 0
+            ? `Processed ${completed} of ${total}`
+            : `Processing ${total} images...`;
+    };
+
     async function runParallelPool(items, worker, concurrency) {
         const results = new Array(items.length);
         let nextIndex = 0;
@@ -473,9 +509,6 @@ export async function processFiles(files) {
         const workers = Array.from({ length: Math.min(concurrency, total) }, async () => {
             while (nextIndex < total) {
                 const index = nextIndex++;
-                if (DOM.stickyProgressText && total > 1) {
-                    DOM.stickyProgressText.textContent = `Processing image ${index + 1} of ${total}...`;
-                }
                 try {
                     results[index] = await worker(items[index], index);
                 } catch (poolErr) {
@@ -483,12 +516,14 @@ export async function processFiles(files) {
                     results[index] = [];
                 }
                 completedCount++;
-                if (DOM.stickyProgressText && total > 1) {
-                    DOM.stickyProgressText.textContent = `Processed ${completedCount} of ${total}`;
-                }
+                scheduleProgressText(completedCount, total, completedCount === total);
             }
         });
         await Promise.all(workers);
+        if (progressRafId && typeof cancelAnimationFrame === 'function') {
+            cancelAnimationFrame(progressRafId);
+            progressRafId = 0;
+        }
         return results;
     }
 
@@ -504,7 +539,10 @@ export async function processFiles(files) {
             if (isPdf) {
                 return await processPdfFile(file);
             } else {
-                return await processSingleImageFile(file, { silentToast: isBatch }).catch(err => {
+                return await processSingleImageFile(file, {
+                    silentToast: isBatch,
+                    deferSizeCalc: isBatch
+                }).catch(err => {
                     console.error("Skipping failed image file during extraction:", file.name, err);
                     return [];
                 });
@@ -535,6 +573,10 @@ export async function processFiles(files) {
                 applyLargeUploadDefaults();
             }
             updateUIState();
+
+            if (STATE.files.length <= 50 && allRecords.some(rec => !rec.sizeFingerprint)) {
+                debouncedRecalculate(null, 30);
+            }
 
             if (isBatch && heicConvertedCount > 0) {
                 const batchSecs = ((performance.now() - batchStartMs) / 1000).toFixed(1);

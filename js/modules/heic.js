@@ -2,10 +2,12 @@
    PicToPDF HEIC/HEIF Hardware & WASM Transcoding Engine
    ========================================================================== */
 
-import { isMobileDevice, showToast } from './mediaHelpers.js?v=93';
+import { isMobileDevice, showToast } from './mediaHelpers.js?v=94';
 
 let _nativeHeicSupported = null;
 let _webcodecsHeicSupported = null;
+let _webcodecsConsecutiveFailures = 0;
+let _webcodecsAnySuccess = false;
 const _unsupportedHevcCodecs = new Set();
 let _webcodecsSupportProbePromise = null;
 const _loadedFallbackScripts = new Map();
@@ -43,7 +45,7 @@ export async function encodeImageBitmapToJpegAndThumb(bmp, quality = 0.85) {
             : document.createElement('canvas');
         oc.width = w;
         oc.height = h;
-        const ctx = oc.getContext('2d', { willReadFrequently: true }) || oc.getContext('2d');
+        const ctx = oc.getContext('2d');
         ctx.drawImage(bmp, 0, 0);
 
         let thumbPromise = Promise.resolve(null);
@@ -54,8 +56,8 @@ export async function encodeImageBitmapToJpegAndThumb(bmp, quality = 0.85) {
             tc = typeof OffscreenCanvas !== 'undefined' ? new OffscreenCanvas(tw, th) : document.createElement('canvas');
             tc.width = tw;
             tc.height = th;
-            const tctx = tc.getContext('2d', { willReadFrequently: true }) || tc.getContext('2d');
-            tctx.drawImage(oc, 0, 0, tw, th);
+            const tctx = tc.getContext('2d');
+            tctx.drawImage(bmp, 0, 0, tw, th);
             if (tc.convertToBlob) {
                 thumbPromise = tc.convertToBlob({ type: 'image/jpeg', quality: 0.75 }).catch(() => null);
             } else if (tc.toBlob) {
@@ -195,8 +197,8 @@ export async function probeHardwareHeicSupportOnce() {
                 const report = await api.probeSupport();
                 const nativeOk = Boolean(report && report.native);
                 const wcOk = Boolean(report && report.webcodecs);
-                if (nativeOk) _nativeHeicSupported = true;
-                if (wcOk) _webcodecsHeicSupported = true;
+                _nativeHeicSupported = nativeOk;
+                _webcodecsHeicSupported = wcOk;
                 return { native: nativeOk, webcodecs: wcOk };
             } catch (_) {
                 return { native: false, webcodecs: false };
@@ -218,6 +220,9 @@ export async function decodeHeicWithWebCodecs(bytes, quality = 0.85) {
         plan = api.planDecode(bytes);
         primaryCodec = plan && plan.tileGroups && plan.tileGroups[0] ? plan.tileGroups[0].codec : null;
     } catch (_) {
+        if (!_webcodecsAnySuccess && ++_webcodecsConsecutiveFailures >= 2) {
+            _webcodecsHeicSupported = false;
+        }
         return null;
     }
 
@@ -233,9 +238,14 @@ export async function decodeHeicWithWebCodecs(bytes, quality = 0.85) {
             colorSpace: 'srgb'
         });
         if (!decoded || !decoded.image) {
+            if (!_webcodecsAnySuccess && ++_webcodecsConsecutiveFailures >= 2) {
+                _webcodecsHeicSupported = false;
+            }
             return null;
         }
         _webcodecsHeicSupported = true;
+        _webcodecsAnySuccess = true;
+        _webcodecsConsecutiveFailures = 0;
         return await encodeImageBitmapToJpegAndThumb(decoded.image, quality);
     } catch (err) {
         const msg = err && err.message ? err.message : String(err);
@@ -243,7 +253,8 @@ export async function decodeHeicWithWebCodecs(bytes, quality = 0.85) {
             _unsupportedHevcCodecs.add(primaryCodec);
         }
         const probe = await probeHardwareHeicSupportOnce();
-        if (!probe.webcodecs && msg.includes('No HEVC decoder configuration')) {
+        if ((!probe.webcodecs && msg.includes('No HEVC decoder configuration')) ||
+            (!_webcodecsAnySuccess && ++_webcodecsConsecutiveFailures >= 2)) {
             _webcodecsHeicSupported = false;
         }
         return null;
@@ -437,6 +448,23 @@ export function terminateIdleHeicWorkers(keepCount = 0) {
         if (idx === -1) break;
         const [w] = _heicWorkers.splice(idx, 1);
         w.terminate();
+    }
+}
+
+export function terminateAllHeicWorkers() {
+    if (_heicPoolIdleTimer) {
+        clearTimeout(_heicPoolIdleTimer);
+        _heicPoolIdleTimer = null;
+    }
+    while (_heicJobQueue.length > 0) {
+        const job = _heicJobQueue.shift();
+        if (job && typeof job.reject === 'function') {
+            try { job.reject(new Error('App closed')); } catch (_) { }
+        }
+    }
+    while (_heicWorkers.length > 0) {
+        const w = _heicWorkers.pop();
+        try { w.terminate(); } catch (_) { }
     }
 }
 
@@ -804,6 +832,10 @@ export async function transcodeHeicIfNeeded(file, options = {}) {
     let tierUsed = '';
     let cachedArrayBuffer = null;
     const t0 = performance.now();
+
+    if (_nativeHeicSupported === null || (_webcodecsHeicSupported === null && isWebCodecsRuntimeAvailable())) {
+        await probeHardwareHeicSupportOnce();
+    }
 
     // Tier 0: Safari / Apple hardware native decode (<50ms), skipped after first unsupported probe
     if (_nativeHeicSupported !== false) {

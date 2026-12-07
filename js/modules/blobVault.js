@@ -10,9 +10,34 @@
 const DB_NAME = 'pictopdf_blob_vault_v1';
 const STORE_NAME = 'blobs';
 const TAB_SESSION_STORAGE_KEY = 'pictopdf_vault_tab_session';
+const CLOSED_SESSIONS_STORAGE_KEY = 'pictopdf_closed_vault_sessions_v1';
 const STALE_AGE_MS = 6 * 60 * 60 * 1000;
 
 const SESSION_ID = `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`;
+
+function readClosedSessions() {
+    try {
+        if (typeof localStorage === 'undefined') return [];
+        const raw = localStorage.getItem(CLOSED_SESSIONS_STORAGE_KEY);
+        if (!raw) return [];
+        const parsed = JSON.parse(raw);
+        return Array.isArray(parsed) ? parsed.filter(id => typeof id === 'string' && id) : [];
+    } catch (_) {
+        return [];
+    }
+}
+
+function writeClosedSessions(ids) {
+    try {
+        if (typeof localStorage === 'undefined') return;
+        const trimmed = ids.slice(-24);
+        if (trimmed.length === 0) {
+            localStorage.removeItem(CLOSED_SESSIONS_STORAGE_KEY);
+        } else {
+            localStorage.setItem(CLOSED_SESSIONS_STORAGE_KEY, JSON.stringify(trimmed));
+        }
+    } catch (_) { }
+}
 
 function isMobileEnv() {
     return typeof navigator !== 'undefined' && (
@@ -45,6 +70,9 @@ export class BlobVaultStore {
         this._fallbackBlobs = new Map(); // key -> { blob, size } (only when IDB unavailable or write fails)
         this._fallbackBytes = 0;
         this._pendingWrites = new Map(); // key -> Promise<boolean>
+        this._pendingBytes = 0;
+        this._writeQueue = [];
+        this._drainPromise = null;
         this._writeTokens = new Map();   // key -> monotonic write version token
         this._prevTabSessionId = null;
         this._quotaExceeded = false;
@@ -175,6 +203,10 @@ export class BlobVaultStore {
         return this._pendingWrites.size;
     }
 
+    get pendingWriteBytes() {
+        return this._pendingBytes;
+    }
+
     getStorageHealth() {
         return {
             mode: this._idbDisabled ? 'memory-fallback' : 'indexeddb',
@@ -184,7 +216,8 @@ export class BlobVaultStore {
             fallbackCount: this._fallbackBlobs.size,
             fallbackBytes: this._fallbackBytes,
             persistedCount: this._persistedKeys.size,
-            pendingWrites: this._pendingWrites.size
+            pendingWrites: this._pendingWrites.size,
+            pendingBytes: this._pendingBytes
         };
     }
 
@@ -254,56 +287,160 @@ export class BlobVaultStore {
         });
     }
 
+    _writeRecordsBatchToDb(db, entries) {
+        return new Promise((resolve) => {
+            try {
+                const tx = db.transaction(STORE_NAME, 'readwrite');
+                const store = tx.objectStore(STORE_NAME);
+                const now = Date.now();
+                let putErr = null;
+                for (let i = 0; i < entries.length; i++) {
+                    const { key, blob } = entries[i];
+                    const storableBlob = (typeof File !== 'undefined' && blob instanceof File && typeof blob.slice === 'function')
+                        ? blob.slice(0, blob.size, blob.type)
+                        : blob;
+                    const req = store.put({
+                        key,
+                        sessionId: SESSION_ID,
+                        createdAt: now,
+                        name: blob.name || '',
+                        type: blob.type || 'image/jpeg',
+                        blob: storableBlob
+                    });
+                    req.onerror = () => {
+                        if (!putErr && req.error) putErr = req.error;
+                    };
+                }
+                tx.oncomplete = () => resolve({ ok: true, isQuota: false });
+                tx.onerror = () => {
+                    const err = tx.error || putErr;
+                    resolve({ ok: false, isQuota: isQuotaError(err) });
+                };
+                tx.onabort = () => {
+                    const err = tx.error || putErr;
+                    resolve({ ok: false, isQuota: isQuotaError(err) });
+                };
+            } catch (err) {
+                resolve({ ok: false, isQuota: isQuotaError(err) });
+            }
+        });
+    }
+
+    _scheduleWriteDrain() {
+        if (this._drainPromise) return this._drainPromise;
+        this._drainPromise = Promise.resolve()
+            .then(() => this._drainWriteQueue())
+            .finally(() => {
+                this._drainPromise = null;
+                if (this._writeQueue.length > 0) {
+                    this._scheduleWriteDrain();
+                }
+            });
+        return this._drainPromise;
+    }
+
+    async _drainWriteQueue() {
+        const CHUNK_SIZE = 12;
+        while (this._writeQueue.length > 0) {
+            const chunk = this._writeQueue.splice(0, CHUNK_SIZE);
+            const active = [];
+            for (let i = 0; i < chunk.length; i++) {
+                const entry = chunk[i];
+                if (this._writeTokens.get(entry.key) === entry.token) {
+                    active.push(entry);
+                } else {
+                    entry.resolve(false);
+                }
+            }
+            if (active.length === 0) continue;
+
+            const db = await this._openDb();
+            if (!db) {
+                for (let i = 0; i < active.length; i++) {
+                    const entry = active[i];
+                    if (this._writeTokens.get(entry.key) === entry.token) {
+                        this._setFallback(entry.key, entry.blob);
+                    }
+                    entry.resolve(false);
+                }
+                continue;
+            }
+
+            const writeChunk = (items) => items.length === 1
+                ? this._writeRecordToDb(db, items[0].key, items[0].blob)
+                : this._writeRecordsBatchToDb(db, items);
+
+            let stillCurrent = active.filter(e => this._writeTokens.get(e.key) === e.token);
+            for (let i = 0; i < active.length; i++) {
+                if (this._writeTokens.get(active[i].key) !== active[i].token) {
+                    active[i].resolve(false);
+                }
+            }
+            if (stillCurrent.length === 0) continue;
+
+            let result = await writeChunk(stillCurrent);
+            if (!result.ok && result.isQuota) {
+                await this.cleanupStaleRecords();
+                stillCurrent = stillCurrent.filter(e => {
+                    if (this._writeTokens.get(e.key) === e.token) return true;
+                    e.resolve(false);
+                    return false;
+                });
+                if (stillCurrent.length === 0) continue;
+                result = await writeChunk(stillCurrent);
+            }
+
+            for (let i = 0; i < stillCurrent.length; i++) {
+                const entry = stillCurrent[i];
+                if (this._writeTokens.get(entry.key) !== entry.token) {
+                    entry.resolve(false);
+                    continue;
+                }
+                if (result.ok) {
+                    this._persistedKeys.add(entry.key);
+                    this._deleteFallback(entry.key);
+                    entry.resolve(true);
+                } else {
+                    this._setFallback(entry.key, entry.blob);
+                    if (result.isQuota) {
+                        this._quotaExceeded = true;
+                        this._notifyStorageWarning('quota');
+                    }
+                    entry.resolve(false);
+                }
+            }
+            this._trimHot();
+        }
+    }
+
     /**
-     * Store a Blob in the bounded hot cache and persist asynchronously to IndexedDB.
+     * Store a Blob in the bounded hot cache and persist via coalesced IndexedDB transactions.
      * Automatically purges stale records once on QuotaExceededError before falling back.
      */
     async put(key, blob) {
         if (!key || !blob) return;
         const token = (this._writeTokens.get(key) || 0) + 1;
         this._writeTokens.set(key, token);
-        const isCurrentWrite = () => this._writeTokens.get(key) === token;
 
+        const size = blob.size || 0;
         this._persistedKeys.delete(key);
         this._deleteFallback(key);
         this._touchHot(key, blob);
 
-        const writePromise = (async () => {
-            const db = await this._openDb();
-            if (!isCurrentWrite()) return false;
-            if (!db) {
-                this._setFallback(key, blob);
-                return false;
-            }
+        this._pendingBytes += size;
+        let resolveWrite;
+        const writePromise = new Promise((resolve) => {
+            resolveWrite = resolve;
+        });
 
-            let result = await this._writeRecordToDb(db, key, blob);
-            if (!isCurrentWrite()) return false;
-            if (!result.ok && result.isQuota) {
-                await this.cleanupStaleRecords();
-                if (!isCurrentWrite()) return false;
-                result = await this._writeRecordToDb(db, key, blob);
-            }
-            if (!isCurrentWrite()) return false;
-
-            if (result.ok) {
-                this._persistedKeys.add(key);
-                this._deleteFallback(key);
-                this._trimHot();
-                return true;
-            }
-
-            this._setFallback(key, blob);
-            if (result.isQuota) {
-                this._quotaExceeded = true;
-                this._notifyStorageWarning('quota');
-            }
-            return false;
-        })();
-
+        this._writeQueue.push({ key, blob, size, token, resolve: resolveWrite });
         this._pendingWrites.set(key, writePromise);
+        this._scheduleWriteDrain();
+
         try {
             await writePromise;
         } finally {
+            this._pendingBytes = Math.max(0, this._pendingBytes - size);
             if (this._pendingWrites.get(key) === writePromise) {
                 this._pendingWrites.delete(key);
                 this._trimHot();
@@ -389,13 +526,9 @@ export class BlobVaultStore {
         });
     }
 
-    async cleanupStaleRecords({ maxAgeMs = STALE_AGE_MS } = {}) {
+    async _deleteMatchingFromDb(shouldDelete) {
         const db = await this._openDb();
-        if (!db) return { deletedCount: 0, scannedCount: 0 };
-
-        const prevSession = this._prevTabSessionId;
-        this._prevTabSessionId = null;
-        const cutoff = Date.now() - maxAgeMs;
+        if (!db) return { deletedCount: 0, scannedCount: 0, completed: false };
 
         return await new Promise((resolve) => {
             let deletedCount = 0;
@@ -408,10 +541,7 @@ export class BlobVaultStore {
                     const cursor = e.target.result;
                     if (!cursor) return;
                     scannedCount++;
-                    const val = cursor.value;
-                    const isPrevSameTab = Boolean(prevSession && val && val.sessionId === prevSession);
-                    const isExpired = Boolean(val && val.sessionId !== SESSION_ID && (val.createdAt || 0) < cutoff);
-                    if (isPrevSameTab || isExpired) {
+                    if (shouldDelete(cursor.value)) {
                         try {
                             cursor.delete();
                             deletedCount++;
@@ -419,13 +549,66 @@ export class BlobVaultStore {
                     }
                     cursor.continue();
                 };
-                tx.oncomplete = () => resolve({ deletedCount, scannedCount });
-                tx.onerror = () => resolve({ deletedCount, scannedCount });
-                tx.onabort = () => resolve({ deletedCount, scannedCount });
+                tx.oncomplete = () => resolve({ deletedCount, scannedCount, completed: true });
+                tx.onerror = () => resolve({ deletedCount, scannedCount, completed: false });
+                tx.onabort = () => resolve({ deletedCount, scannedCount, completed: false });
             } catch (_) {
-                resolve({ deletedCount, scannedCount });
+                resolve({ deletedCount, scannedCount, completed: false });
             }
         });
+    }
+
+    async cleanupStaleRecords({ maxAgeMs = STALE_AGE_MS } = {}) {
+        const prevSession = this._prevTabSessionId;
+        this._prevTabSessionId = null;
+        const closedSet = new Set(readClosedSessions());
+        const cutoff = Date.now() - maxAgeMs;
+
+        const result = await this._deleteMatchingFromDb((val) => {
+            if (!val) return false;
+            const isPrevSameTab = Boolean(prevSession && val.sessionId === prevSession);
+            const isClosedSession = Boolean(val.sessionId && val.sessionId !== SESSION_ID && closedSet.has(val.sessionId));
+            const isExpired = Boolean(val.sessionId !== SESSION_ID && (val.createdAt || 0) < cutoff);
+            return isPrevSameTab || isClosedSession || isExpired;
+        });
+
+        if (result.completed && closedSet.size > 0) {
+            const remaining = readClosedSessions().filter(id => id === SESSION_ID || !closedSet.has(id));
+            writeClosedSessions(remaining);
+        }
+        return { deletedCount: result.deletedCount, scannedCount: result.scannedCount };
+    }
+
+    clearSessionOnExit() {
+        for (const key of this._pendingWrites.keys()) {
+            this._writeTokens.set(key, (this._writeTokens.get(key) || 0) + 1);
+        }
+        while (this._writeQueue.length > 0) {
+            const entry = this._writeQueue.shift();
+            if (entry && typeof entry.resolve === 'function') {
+                entry.resolve(false);
+            }
+        }
+        this._pendingWrites.clear();
+        this._pendingBytes = 0;
+        this._hotCache.clear();
+        this._hotBytes = 0;
+        this._fallbackBlobs.clear();
+        this._fallbackBytes = 0;
+        this._persistedKeys.clear();
+
+        // Persist closed marker synchronously so even abrupt process termination cleans IDB on next launch
+        const closed = readClosedSessions();
+        if (!closed.includes(SESSION_ID)) {
+            closed.push(SESSION_ID);
+            writeClosedSessions(closed);
+        }
+
+        const prevSession = this._prevTabSessionId;
+        return this._deleteMatchingFromDb((val) => {
+            if (!val) return false;
+            return val.sessionId === SESSION_ID || Boolean(prevSession && val.sessionId === prevSession);
+        }).catch(() => ({ deletedCount: 0, scannedCount: 0 }));
     }
 }
 

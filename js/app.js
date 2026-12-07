@@ -4,9 +4,9 @@
 
 import { STATE, DOM } from './modules/state.js?v=87';
 import { initTheme, toggleTheme } from './modules/theme.js?v=87';
-import { blobVault } from './modules/blobVault.js?v=87';
-import { hasFiles, bindArrowKeyNav, showToast } from './modules/mediaHelpers.js?v=93';
-import { debouncedRecalculate } from './modules/compression.js?v=92';
+import { blobVault } from './modules/blobVault.js?v=89';
+import { hasFiles, bindArrowKeyNav, showToast } from './modules/mediaHelpers.js?v=94';
+import { debouncedRecalculate } from './modules/compression.js?v=94';
 import {
     setPdfExportCallbacks,
     initStickyMenuAccessibility,
@@ -18,13 +18,14 @@ import {
     saveZipImages,
     downloadSingleImage,
     downloadSinglePDF
-} from './modules/pdfExport.js?v=92';
+} from './modules/pdfExport.js?v=94';
 import {
     isEditModalOpen,
     initEditEvents,
     openEditInterface,
-    resetEdits
-} from './modules/editor.js?v=94';
+    resetEdits,
+    cleanupEditResources
+} from './modules/editor.js?v=96';
 import {
     setMobileActiveTab,
     initWorkspaceListDelegation,
@@ -33,15 +34,16 @@ import {
     reverseFilesOrder,
     removeFile,
     renderVirtualLayoutPreview,
-    navigatePreview
-} from './modules/workspaceUI.js?v=98';
+    navigatePreview,
+    cleanupWorkspaceMemoryOnExit
+} from './modules/workspaceUI.js?v=103';
 import {
     handleFileSelection,
     handlePasteEvent,
     handlePasteButtonClick,
     applyBatchQuality,
     processFiles
-} from './modules/intake.js?v=97';
+} from './modules/intake.js?v=102';
 
 if (typeof pdfjsLib !== 'undefined') {
     pdfjsLib.GlobalWorkerOptions.workerSrc = 'lib/pdf.worker.min.js';
@@ -140,6 +142,13 @@ function initOfflineLifecycle() {
     });
     window.addEventListener('online', () => {
         showToast('Back online.', { type: 'success', duration: 2500 });
+    });
+
+    // Clean up temporary caches, processed blobs, and worker memory when closing (preserve bfcache if persisted)
+    window.addEventListener('pagehide', (e) => {
+        if (e && e.persisted) return;
+        cleanupEditResources();
+        cleanupWorkspaceMemoryOnExit();
     });
 
     if ('serviceWorker' in navigator) {

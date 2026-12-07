@@ -9,19 +9,21 @@ import {
     getCustomBaseFilename,
     showToast,
     delay
-} from './mediaHelpers.js?v=93';
+} from './mediaHelpers.js?v=94';
 import {
     qualityRatioCache,
     getQualityCacheBucketKey,
     processQualityRatio,
     getPageDimensionsAndImageBounds,
     getFileSizeFingerprint
-} from './compression.js?v=92';
+} from './compression.js?v=94';
 
 const { jsPDF } = window.jspdf;
 
 let _onUpdateUIState = () => { };
 let _onSetAdvancedSettingsOpen = () => { };
+const _activeSinglePdfSaves = new Set();
+const _activeSingleImageSaves = new Set();
 
 export function setPdfExportCallbacks({ updateUIState, setAdvancedSettingsOpen } = {}) {
     if (typeof updateUIState === 'function') _onUpdateUIState = updateUIState;
@@ -387,7 +389,12 @@ export async function saveZipImages() {
 // Per-card "Save Image" button: uses cache directly
 export async function downloadSingleImage(index) {
     const fileObj = STATE.files[index];
-    if (!fileObj) return;
+    if (!fileObj || _activeSingleImageSaves.has(fileObj.id)) return;
+
+    const btn = document.querySelector(`.image-item-node[data-file-id="${fileObj.id}"] [data-action="save-image"]`)
+        || document.querySelector(`.image-item-node[data-index="${index}"] [data-action="save-image"]`);
+    _activeSingleImageSaves.add(fileObj.id);
+    if (btn) btn.disabled = true;
 
     try {
         const cleanName = fileObj.name.replace(/\.[^/.]+$/, "").replace(/[^\w\s-]/gi, '').replace(/\s+/g, "_");
@@ -410,6 +417,12 @@ export async function downloadSingleImage(index) {
     } catch (err) {
         console.error("Failed to download image:", err);
         showToast("Failed to download image. Please try again.", { type: 'error' });
+    } finally {
+        _activeSingleImageSaves.delete(fileObj.id);
+        const activeBtn = (btn && btn.isConnected)
+            ? btn
+            : document.querySelector(`.image-item-node[data-file-id="${fileObj.id}"] [data-action="save-image"]`);
+        if (activeBtn) activeBtn.disabled = false;
     }
 }
 
@@ -623,16 +636,37 @@ export function applyWatermark(doc, pageConfig, text) {
     }
 }
 
+function findCardSavePdfButton(fileObj, fallbackIndex) {
+    if (fileObj && fileObj.id !== undefined) {
+        const byId = document.querySelector(`.image-item-node[data-file-id="${fileObj.id}"] .btn-save-pdf-node`);
+        if (byId) return byId;
+    }
+    return document.querySelector(`.image-item-node[data-index="${fallbackIndex}"] .btn-save-pdf-node`);
+}
+
+function setSavePdfButtonSaving(btn, isSaving) {
+    if (!btn) return;
+    btn.disabled = isSaving;
+    if (isSaving) {
+        btn.setAttribute('aria-busy', 'true');
+        btn.innerHTML = '<i data-lucide="loader" class="spin"></i> Saving...';
+    } else {
+        btn.removeAttribute('aria-busy');
+        btn.innerHTML = '<i data-lucide="file-text"></i> Save PDF';
+    }
+    if (typeof lucide !== 'undefined') {
+        lucide.createIcons({ nodes: [btn] });
+    }
+}
+
 // Per-card "Save PDF" button: uses cache directly
 export async function downloadSinglePDF(index) {
     const fileObj = STATE.files[index];
-    if (!fileObj) return;
+    if (!fileObj || _activeSinglePdfSaves.has(fileObj.id)) return;
 
-    const btn = document.querySelector(`.image-item-node[data-index="${index}"] .btn-save-pdf-node`);
-    if (btn) btn.innerHTML = '<i data-lucide="loader" class="spin"></i> Saving...';
-    if (typeof lucide !== 'undefined') {
-        lucide.createIcons({ nodes: btn ? [btn] : undefined });
-    }
+    _activeSinglePdfSaves.add(fileObj.id);
+    const btn = findCardSavePdfButton(fileObj, index);
+    setSavePdfButtonSaving(btn, true);
 
     try {
         const quality = fileObj.quality || 100;
@@ -679,6 +713,9 @@ export async function downloadSinglePDF(index) {
         console.error("Failed to generate single PDF", err);
         showToast("Failed to generate PDF for this image.", { type: 'error' });
     } finally {
+        _activeSinglePdfSaves.delete(fileObj.id);
+        const activeBtn = (btn && btn.isConnected) ? btn : findCardSavePdfButton(fileObj, STATE.files.indexOf(fileObj));
+        setSavePdfButtonSaving(activeBtn, false);
         _onUpdateUIState();
     }
 }

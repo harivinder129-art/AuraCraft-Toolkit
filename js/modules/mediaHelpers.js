@@ -3,7 +3,7 @@
    ========================================================================== */
 
 import { STATE } from './state.js?v=87';
-import { blobVault } from './blobVault.js?v=87';
+import { blobVault } from './blobVault.js?v=89';
 
 export function isMobileDevice() {
     return typeof navigator !== 'undefined' && (
