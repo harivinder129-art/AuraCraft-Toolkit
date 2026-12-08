@@ -3113,7 +3113,7 @@ input[type="range"]:focus-visible,
     }
 
     body.has-workspace .glass-card:not(.edit-modal-card) {
-        margin-bottom: 0;
+        margin-bottom: 0.4rem;
     }
 
     .list-card {
@@ -3961,6 +3961,7 @@ input[type="range"]:focus-visible,
 }
 
 @media (pointer: coarse) {
+
     .btn-circle,
     .btn-header-action {
         position: relative;
