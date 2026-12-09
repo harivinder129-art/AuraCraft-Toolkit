@@ -202,21 +202,21 @@
 .light-theme {
     color-scheme: light;
 
-    --bg-primary: #f2f2f7;
-    --bg-secondary: #e5e5ea;
+    --bg-primary: #f1f2f6;
+    --bg-secondary: #e8e9ef;
     --bg-card: #ffffff;
     --bg-surface-elevated: rgba(255, 255, 255, 0.98);
-    --bg-header: rgba(242, 242, 247, 0.82);
-    --bg-footer: rgba(242, 242, 247, 0.72);
+    --bg-header: rgba(241, 242, 246, 0.86);
+    --bg-footer: rgba(241, 242, 246, 0.76);
 
-    --bg-item: #efeff4;
-    --bg-item-hover: #e7e7ee;
-    --bg-item-active: #e4f0ff;
+    --bg-item: #eceef3;
+    --bg-item-hover: #e3e5ec;
+    --bg-item-active: #e4efff;
 
     --bg-control: #ffffff;
     --bg-control-hover: #ececf1;
-    --bg-control-muted: #f2f2f7;
-    --bg-control-muted-hover: #e5e5ea;
+    --bg-control-muted: #eef0f5;
+    --bg-control-muted-hover: #e4e6ee;
     --bg-card-control: var(--bg-control-muted);
     --bg-card-control-hover: var(--bg-control-muted-hover);
     --bg-badge: rgba(0, 0, 0, 0.055);
@@ -225,7 +225,7 @@
 
     --border-color: rgba(0, 0, 0, 0.08);
     --border-subtle: rgba(0, 0, 0, 0.055);
-    --border-strong: rgba(0, 0, 0, 0.22);
+    --border-strong: rgba(0, 0, 0, 0.24);
 
     --accent-solid: #007aff;
     --accent-hover: #0066d6;
@@ -253,6 +253,7 @@
 
     --slider-thumb-bg: var(--on-accent);
     --slider-thumb-bg-hover: var(--on-accent);
+    --slider-thumb-border: 1.5px solid rgba(0, 0, 0, 0.36);
 
     --btn-primary-bg: var(--accent-solid);
     --btn-primary-bg-hover: var(--accent-hover);
