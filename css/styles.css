@@ -105,6 +105,7 @@
     --slider-track-height: 4px;
     --slider-thumb-size: 15px;
     --slider-thumb-shadow: 0 1px 4px rgba(0, 0, 0, 0.28);
+    --slider-thumb-border: none;
     --sheet-bg: #ffffff;
     --watermark-color: rgba(140, 140, 145, 0.45);
     --crop-scrim: rgba(0, 0, 0, 0.62);
@@ -120,34 +121,34 @@
     --perspective-stroke: rgba(255, 255, 255, 0.9);
 }
 
-/* Night Theme — Deep Obsidian Surfaces & Crisp System Blue */
+/* Night Theme — Pure OLED Black Primary Surfaces Mirroring Light White Hierarchy */
 .dark-theme {
     color-scheme: dark;
 
-    --bg-primary: #0b0b0d;
-    --bg-secondary: #131316;
-    --bg-card: #18181b;
-    --bg-surface-elevated: rgba(28, 28, 34, 0.98);
-    --bg-header: rgba(11, 11, 13, 0.78);
-    --bg-footer: rgba(11, 11, 13, 0.65);
+    --bg-primary: #141419;
+    --bg-secondary: #1d1d24;
+    --bg-card: #000000;
+    --bg-surface-elevated: rgba(0, 0, 0, 0.96);
+    --bg-header: rgba(20, 20, 25, 0.84);
+    --bg-footer: rgba(20, 20, 25, 0.74);
 
-    --bg-item: #222226;
-    --bg-item-hover: #28282d;
-    --bg-item-active: rgba(10, 132, 255, 0.11);
+    --bg-item: #1b1b22;
+    --bg-item-hover: #22222b;
+    --bg-item-active: #122c4d;
 
-    --bg-control: #2c2c31;
-    --bg-control-hover: #38383f;
-    --bg-control-muted: #26262b;
-    --bg-control-muted-hover: #323238;
-    --bg-card-control: var(--bg-control);
-    --bg-card-control-hover: var(--bg-control-hover);
-    --bg-badge: rgba(255, 255, 255, 0.08);
+    --bg-control: #000000;
+    --bg-control-hover: #1f1f27;
+    --bg-control-muted: #18181f;
+    --bg-control-muted-hover: #25252f;
+    --bg-card-control: var(--bg-control-muted);
+    --bg-card-control-hover: var(--bg-control-muted-hover);
+    --bg-badge: rgba(255, 255, 255, 0.09);
     --bg-disabled: rgba(255, 255, 255, 0.08);
     --input-bg: var(--bg-control-muted);
 
-    --border-color: rgba(255, 255, 255, 0.09);
-    --border-subtle: rgba(255, 255, 255, 0.055);
-    --border-strong: rgba(255, 255, 255, 0.15);
+    --border-color: rgba(255, 255, 255, 0.12);
+    --border-subtle: rgba(255, 255, 255, 0.07);
+    --border-strong: rgba(255, 255, 255, 0.24);
 
     --accent-solid: #0a84ff;
     --accent-hover: #2994ff;
@@ -166,34 +167,35 @@
     --success-border: rgba(48, 209, 88, 0.28);
 
     --text-primary: #f5f5f7;
-    --text-secondary: #a1a1a6;
-    --text-muted: #76767e;
-    --text-heading: #c8c8ce;
-    --text-control: var(--text-secondary);
-    --text-control-hover: var(--text-primary);
-    --text-data: var(--text-secondary);
+    --text-secondary: #adadb5;
+    --text-muted: #8a8a93;
+    --text-heading: var(--text-primary);
+    --text-control: var(--text-primary);
+    --text-control-hover: #ffffff;
+    --text-data: var(--text-primary);
 
-    --slider-thumb-bg: var(--text-secondary);
-    --slider-thumb-bg-hover: var(--text-primary);
+    --slider-thumb-bg: #000000;
+    --slider-thumb-bg-hover: #141418;
+    --slider-thumb-border: 1.5px solid rgba(255, 255, 255, 0.38);
 
-    --btn-primary-bg: var(--bg-control-muted);
-    --btn-primary-bg-hover: var(--bg-control-muted-hover);
-    --btn-primary-bg-active: var(--bg-control-muted-hover);
-    --btn-primary-color: var(--text-secondary);
-    --btn-primary-color-hover: var(--text-primary);
+    --btn-primary-bg: #24242e;
+    --btn-primary-bg-hover: #2f2f3c;
+    --btn-primary-bg-active: #383846;
+    --btn-primary-color: var(--text-primary);
+    --btn-primary-color-hover: #ffffff;
     --btn-primary-border-hover: var(--border-strong);
-    --btn-primary-shadow: none;
+    --btn-primary-shadow: 0 1px 2px rgba(0, 0, 0, 0.36);
     --btn-tab-active-color: var(--text-primary);
     --btn-primary-kbd-bg: var(--bg-badge);
     --btn-primary-kbd-color: var(--text-secondary);
 
-    --card-shadow: 0 1px 2px rgba(0, 0, 0, 0.36), 0 8px 24px rgba(0, 0, 0, 0.36);
-    --floating-shadow: 0 12px 32px rgba(0, 0, 0, 0.56), 0 2px 8px rgba(0, 0, 0, 0.32);
-    --control-shadow: 0 1px 2px rgba(0, 0, 0, 0.22);
-    --sheet-shadow: 0 8px 28px rgba(0, 0, 0, 0.42);
-    --focus-ring: 0 0 0 3px rgba(10, 132, 255, 0.32);
-    --modal-backdrop: rgba(0, 0, 0, 0.68);
-    --drop-backdrop: rgba(11, 11, 13, 0.84);
+    --card-shadow: 0 1px 3px rgba(0, 0, 0, 0.50), 0 8px 24px rgba(0, 0, 0, 0.56);
+    --floating-shadow: 0 12px 32px rgba(0, 0, 0, 0.72), 0 2px 8px rgba(0, 0, 0, 0.45);
+    --control-shadow: 0 1px 2px rgba(0, 0, 0, 0.42);
+    --sheet-shadow: 0 10px 32px rgba(0, 0, 0, 0.68);
+    --focus-ring: 0 0 0 3px rgba(10, 132, 255, 0.34);
+    --modal-backdrop: rgba(0, 0, 0, 0.72);
+    --drop-backdrop: rgba(0, 0, 0, 0.84);
 }
 
 /* Light Theme — Clean Alabaster Canvas & Pure White Elevated Cards */
@@ -207,9 +209,9 @@
     --bg-header: rgba(242, 242, 247, 0.82);
     --bg-footer: rgba(242, 242, 247, 0.72);
 
-    --bg-item: #f5f5f7;
-    --bg-item-hover: #ececf1;
-    --bg-item-active: #edf5ff;
+    --bg-item: #efeff4;
+    --bg-item-hover: #e7e7ee;
+    --bg-item-active: #e4f0ff;
 
     --bg-control: #ffffff;
     --bg-control-hover: #ececf1;
@@ -223,7 +225,7 @@
 
     --border-color: rgba(0, 0, 0, 0.08);
     --border-subtle: rgba(0, 0, 0, 0.055);
-    --border-strong: rgba(0, 0, 0, 0.14);
+    --border-strong: rgba(0, 0, 0, 0.22);
 
     --accent-solid: #007aff;
     --accent-hover: #0066d6;
@@ -243,7 +245,7 @@
 
     --text-primary: #1d1d1f;
     --text-secondary: #636366;
-    --text-muted: #8e8e93;
+    --text-muted: #6c6c70;
     --text-heading: var(--text-primary);
     --text-control: var(--text-primary);
     --text-control-hover: var(--text-primary);
@@ -317,7 +319,7 @@ input[type="range"]::-webkit-slider-thumb {
     height: var(--slider-thumb-size);
     border-radius: var(--radius-full);
     background: var(--slider-thumb-bg);
-    border: var(--border-accent);
+    border: var(--slider-thumb-border);
     cursor: pointer;
     box-shadow: var(--slider-thumb-shadow);
     transition: transform var(--transition-fast), background-color var(--transition-fast);
@@ -328,7 +330,7 @@ input[type="range"]::-moz-range-thumb {
     height: var(--slider-thumb-size);
     border-radius: var(--radius-full);
     background: var(--slider-thumb-bg);
-    border: var(--border-accent);
+    border: var(--slider-thumb-border);
     cursor: pointer;
     box-shadow: var(--slider-thumb-shadow);
     transition: transform var(--transition-fast), background-color var(--transition-fast);
