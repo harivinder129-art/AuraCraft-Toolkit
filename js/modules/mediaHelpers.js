@@ -3,7 +3,7 @@
    ========================================================================== */
 
 import { STATE } from './state.js?v=87';
-import { blobVault } from './blobVault.js?v=89';
+import { blobVault } from './blobVault.js?v=90';
 
 export function isMobileDevice() {
     return typeof navigator !== 'undefined' && (
@@ -335,25 +335,31 @@ export function hasFiles(types) {
 }
 
 export function prewarmFileBitmap(fileObj) {
-    if (!fileObj || fileObj._cachedBitmap || fileObj._prewarmingBitmap || typeof createImageBitmap !== 'function') return;
+    if (!fileObj || typeof createImageBitmap !== 'function') return Promise.resolve(null);
+    if (fileObj._cachedBitmap) return Promise.resolve(fileObj._cachedBitmap);
+    if (fileObj._bitmapPromise) return fileObj._bitmapPromise;
+
     if (isMobileDevice()) {
         closeAllCachedBitmaps(fileObj);
     }
-    fileObj._prewarmingBitmap = true;
-    getCurrentBlob(fileObj).then(blob => {
-        if (!blob || fileObj._cachedBitmap) return null;
-        return createImageBitmap(blob);
-    }).then(bmp => {
-        if (bmp) {
+    const task = getCurrentBlob(fileObj).then(blob => {
+        if (!blob || fileObj._cachedBitmap) return fileObj._cachedBitmap || null;
+        return createImageBitmap(blob).then(bmp => {
+            if (!bmp) return null;
             if (!fileObj._cachedBitmap) {
                 setCachedBitmap(fileObj, bmp);
-            } else {
-                try { bmp.close(); } catch (_) { }
+                return bmp;
             }
+            try { bmp.close(); } catch (_) { }
+            return fileObj._cachedBitmap;
+        });
+    }).catch(() => null).finally(() => {
+        if (fileObj._bitmapPromise === task) {
+            fileObj._bitmapPromise = null;
         }
-    }).catch(() => { }).finally(() => {
-        fileObj._prewarmingBitmap = false;
     });
+    fileObj._bitmapPromise = task;
+    return task;
 }
 
 /**

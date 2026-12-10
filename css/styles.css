@@ -2229,6 +2229,25 @@ input[type="range"]:focus-visible,
     line-height: 0;
     touch-action: none;
     margin: auto;
+    transition: opacity 0.12s ease-out;
+}
+
+#editModal.is-preview-loading .crop-workspace {
+    opacity: 0;
+    visibility: hidden;
+    pointer-events: none;
+}
+
+#editModal.is-preview-loading .crop-workspace-container::before {
+    content: 'Loading preview...';
+    position: absolute;
+    left: 50%;
+    top: 50%;
+    transform: translate(-50%, -50%);
+    font-size: var(--fs-80);
+    font-weight: var(--fw-medium);
+    color: var(--text-secondary);
+    pointer-events: none;
 }
 
 #cropSourceImage {
@@ -2296,6 +2315,8 @@ input[type="range"]:focus-visible,
 /* Crisp Pro Darkroom Crop Frame */
 .crop-box {
     position: absolute;
+    top: 0;
+    left: 0;
     border: 1.5px solid var(--crop-frame-border);
     box-shadow: 0 0 0 9999px var(--crop-scrim);
     cursor: move;
@@ -3303,6 +3324,7 @@ input[type="range"]:focus-visible,
         padding: 0;
         background: var(--bg-card);
         color: var(--text-heading);
+        animation: none;
     }
 
     .edit-mobile-actions {

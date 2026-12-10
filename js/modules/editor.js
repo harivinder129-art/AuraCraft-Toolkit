@@ -13,8 +13,8 @@ import {
     formatFileSize,
     showToast,
     bindArrowKeyNav
-} from './mediaHelpers.js?v=95';
-import { clearQualityCacheForFile, recalculateEstimatedPDFSize } from './compression.js?v=95';
+} from './mediaHelpers.js?v=96';
+import { clearQualityCacheForFile, recalculateEstimatedPDFSize } from './compression.js?v=96';
 
 let _onUpdateUIState = () => { };
 let _lastFocusedBeforeEdit = null;
@@ -64,6 +64,63 @@ let editPreviewGeneration = 0;
 let editPreviewTimer = null;
 let editPreviewObjectUrl = null;
 let _editSessionSource = { key: null, canvas: null, natW: 0, natH: 0 };
+let _editContainerResizeObserver = null;
+let _editRevealFrame = null;
+let _lastEditContainerSize = { w: 0, h: 0 };
+
+function cancelEditRevealFrame() {
+    if (_editRevealFrame !== null && typeof cancelAnimationFrame === 'function') {
+        cancelAnimationFrame(_editRevealFrame);
+        _editRevealFrame = null;
+    }
+}
+
+function resetCropWorkspaceVisualState() {
+    cancelEditRevealFrame();
+    if (DOM.cropWorkspace) {
+        DOM.cropWorkspace.style.width = '';
+        DOM.cropWorkspace.style.height = '';
+    }
+    if (DOM.cropBox) {
+        DOM.cropBox.style.display = 'none';
+        DOM.cropBox.style.left = '';
+        DOM.cropBox.style.top = '';
+        DOM.cropBox.style.width = '';
+        DOM.cropBox.style.height = '';
+    }
+    if (DOM.perspectiveSvg) DOM.perspectiveSvg.style.display = 'none';
+    if (DOM.perspectiveHandles) DOM.perspectiveHandles.style.display = 'none';
+    if (DOM.resizerFitOverlay) DOM.resizerFitOverlay.style.display = 'none';
+}
+
+function stopEditContainerObserver() {
+    if (_editContainerResizeObserver) {
+        _editContainerResizeObserver.disconnect();
+        _editContainerResizeObserver = null;
+    }
+    _lastEditContainerSize = { w: 0, h: 0 };
+}
+
+function startEditContainerObserver() {
+    stopEditContainerObserver();
+    const container = DOM.cropWorkspace?.parentElement;
+    if (!container || typeof ResizeObserver === 'undefined') return;
+    _lastEditContainerSize = { w: container.clientWidth, h: container.clientHeight };
+    _editContainerResizeObserver = new ResizeObserver(() => {
+        if (!isEditModalOpen() || editState.index === -1) return;
+        if (editState.dragging || editState.resizing || editState.resizerDragging) return;
+        if (DOM.editModal.classList.contains('is-preview-loading') || DOM.editModal.classList.contains('is-stretch-preview')) return;
+        const w = container.clientWidth;
+        const h = container.clientHeight;
+        if (!w || !h || (w === _lastEditContainerSize.w && h === _lastEditContainerSize.h)) return;
+        _lastEditContainerSize = { w, h };
+        requestAnimationFrame(() => {
+            if (!isEditModalOpen() || DOM.editModal.classList.contains('is-preview-loading')) return;
+            syncCropWorkspaceBounds(true);
+        });
+    });
+    _editContainerResizeObserver.observe(container);
+}
 
 function clearEditSessionSource() {
     if (_editSessionSource.canvas) {
@@ -75,6 +132,8 @@ function clearEditSessionSource() {
 
 export function cleanupEditResources() {
     editPreviewGeneration++;
+    stopEditContainerObserver();
+    cancelEditRevealFrame();
     if (editPreviewFrame !== null && typeof cancelAnimationFrame === 'function') {
         cancelAnimationFrame(editPreviewFrame);
         editPreviewFrame = null;
@@ -167,14 +226,12 @@ export function openEditInterface(index) {
 
     const editSidebar = DOM.editModal.querySelector('.edit-sidebar');
     if (editSidebar) editSidebar.classList.add('controls-open');
-    DOM.editModal.classList.add('controls-open', 'is-crop-tab');
+    DOM.editModal.classList.add('controls-open', 'is-crop-tab', 'is-preview-loading');
     DOM.editModal.classList.remove('is-stretch-preview');
-    if (DOM.cropWorkspace) {
-        DOM.cropWorkspace.style.width = '';
-        DOM.cropWorkspace.style.height = '';
-    }
-    if (DOM.resizerFitOverlay) DOM.resizerFitOverlay.style.display = 'none';
+    resetCropWorkspaceVisualState();
     if (DOM.cropSourceImage) {
+        DOM.cropSourceImage.onload = null;
+        DOM.cropSourceImage.onerror = null;
         DOM.cropSourceImage.style.filter = getEditFilterCss();
         DOM.cropSourceImage.removeAttribute('src');
     }
@@ -201,6 +258,7 @@ export function openEditInterface(index) {
 
     DOM.editModal.style.display = 'flex';
     DOM.editModal.setAttribute('aria-hidden', 'false');
+    startEditContainerObserver();
 
     setActiveEditTab(document.querySelector('.edit-tab-btn[data-tab="tab-crop"]'));
     requestAnimationFrame(() => {
@@ -215,7 +273,7 @@ export function openEditInterface(index) {
         }
     });
 
-    updateEditPreview(true);
+    updateEditPreview(true, { immediate: true });
 }
 
 const FILTER_PRESETS = {
@@ -607,35 +665,77 @@ function syncCropWorkspaceBounds(preserveSelection = false) {
     syncResizerUI(true);
 }
 
-function updateEditPreview(resetCropBox = false) {
+function syncBoundsAndRevealPreview(generation, resetCropBox, attempt = 0) {
+    if (generation !== editPreviewGeneration || !isEditModalOpen() || !DOM.cropSourceImage) return;
+
+    // Clear fixed inline workspace dimensions first so #cropSourceImage measures at true natural aspect size
+    if (DOM.cropWorkspace) {
+        DOM.cropWorkspace.style.width = '';
+        DOM.cropWorkspace.style.height = '';
+    }
+    const displayedW = DOM.cropSourceImage.clientWidth;
+    const displayedH = DOM.cropSourceImage.clientHeight;
+    if ((!displayedW || !displayedH) && attempt < 12) {
+        cancelEditRevealFrame();
+        _editRevealFrame = requestAnimationFrame(() => {
+            _editRevealFrame = null;
+            syncBoundsAndRevealPreview(generation, resetCropBox, attempt + 1);
+        });
+        return;
+    }
+
+    syncCropWorkspaceBounds(!resetCropBox);
+    const container = DOM.cropWorkspace?.parentElement;
+    if (container) {
+        _lastEditContainerSize = { w: container.clientWidth, h: container.clientHeight };
+    }
+    DOM.editModal?.classList.remove('is-preview-loading');
+}
+
+function updateEditPreview(resetCropBox = false, { immediate = false } = {}) {
     const fileObj = STATE.files[editState.index];
     if (!fileObj) return;
     if (editPreviewFrame !== null) {
         cancelAnimationFrame(editPreviewFrame);
+        editPreviewFrame = null;
     }
     if (editPreviewTimer !== null) {
         clearTimeout(editPreviewTimer);
+        editPreviewTimer = null;
     }
+    cancelEditRevealFrame();
 
     const generation = ++editPreviewGeneration;
-    editPreviewFrame = requestAnimationFrame(() => {
-        editPreviewFrame = null;
-        editPreviewTimer = setTimeout(async () => {
-            editPreviewTimer = null;
-            let previewCanvas = null;
-            try {
-                const currentFile = STATE.files[editState.index];
-                if (!currentFile || generation !== editPreviewGeneration) return;
+    const runPreviewTask = async () => {
+        let previewCanvas = null;
+        try {
+            const currentFile = STATE.files[editState.index];
+            if (!currentFile || generation !== editPreviewGeneration) return;
 
-                const sessionKey = String(currentFile.id);
-                if (_editSessionSource.key !== sessionKey || !_editSessionSource.canvas) {
-                    const srcBlob = await getOriginalBlob(currentFile);
-                    if (!srcBlob || generation !== editPreviewGeneration) return;
-                    const srcImg = await loadImageElementFromBlob(srcBlob);
-                    if (generation !== editPreviewGeneration) return;
+            const sessionKey = String(currentFile.id);
+            if (_editSessionSource.key !== sessionKey || !_editSessionSource.canvas) {
+                let srcVisual = (!currentFile.isEdited && currentFile._cachedBitmap) ? currentFile._cachedBitmap : null;
+                let ownedBitmap = null;
+                try {
+                    if (!srcVisual) {
+                        const srcBlob = await getOriginalBlob(currentFile);
+                        if (!srcBlob || generation !== editPreviewGeneration) return;
+                        if (typeof createImageBitmap === 'function') {
+                            try {
+                                ownedBitmap = await createImageBitmap(srcBlob);
+                                srcVisual = ownedBitmap;
+                            } catch (_) {
+                                ownedBitmap = null;
+                            }
+                        }
+                        if (!srcVisual) {
+                            srcVisual = await loadImageElementFromBlob(srcBlob);
+                        }
+                    }
+                    if (!srcVisual || generation !== editPreviewGeneration) return;
 
-                    const natW = srcImg.naturalWidth || srcImg.width;
-                    const natH = srcImg.naturalHeight || srcImg.height;
+                    const natW = srcVisual.naturalWidth || srcVisual.width;
+                    const natH = srcVisual.naturalHeight || srcVisual.height;
                     currentFile._naturalWidth = natW;
                     currentFile._naturalHeight = natH;
 
@@ -646,47 +746,66 @@ function updateEditPreview(resetCropBox = false) {
                     sessionCanvas.width = srcW;
                     sessionCanvas.height = srcH;
                     const sCtx = sessionCanvas.getContext('2d', { willReadFrequently: true }) || sessionCanvas.getContext('2d');
-                    sCtx.drawImage(srcImg, 0, 0, srcW, srcH);
+                    sCtx.drawImage(srcVisual, 0, 0, srcW, srcH);
 
                     clearEditSessionSource();
                     _editSessionSource = { key: sessionKey, canvas: sessionCanvas, natW, natH };
-                }
-
-                if (generation !== editPreviewGeneration || !_editSessionSource.canvas) return;
-                previewCanvas = bakeTransformedImage(_editSessionSource.canvas, 1, false);
-                const previewMime = currentFile.type === 'image/png' ? 'image/png' : 'image/jpeg';
-                const blob = await new Promise((resolve) => {
-                    previewCanvas.toBlob(resolve, previewMime, previewMime === 'image/jpeg' ? 0.88 : undefined);
-                });
-                if (!blob || generation !== editPreviewGeneration) return;
-
-                const previewUrl = URL.createObjectURL(blob);
-                if (editPreviewObjectUrl) URL.revokeObjectURL(editPreviewObjectUrl);
-                editPreviewObjectUrl = previewUrl;
-                editState.tempDataUrl = previewUrl;
-
-                if (DOM.cropSourceImage) {
-                    DOM.cropSourceImage.style.filter = getEditFilterCss();
-                    DOM.cropSourceImage.onload = () => {
-                        if (!resetCropBox) return;
-                        setTimeout(() => syncCropWorkspaceBounds(false), 50);
-                    };
-                    DOM.cropSourceImage.onerror = () => {
-                        showToast('Failed to render edit preview.', { type: 'error' });
-                    };
-                    DOM.cropSourceImage.src = previewUrl;
-                }
-            } catch (err) {
-                console.error('Edit preview load failed:', err);
-                if (generation === editPreviewGeneration) {
-                    showToast('Could not load image for editing.', { type: 'error' });
-                }
-            } finally {
-                if (previewCanvas) {
-                    previewCanvas.width = 0;
-                    previewCanvas.height = 0;
+                } finally {
+                    if (ownedBitmap) {
+                        try { ownedBitmap.close(); } catch (_) { }
+                    }
                 }
             }
+
+            if (generation !== editPreviewGeneration || !_editSessionSource.canvas) return;
+            previewCanvas = bakeTransformedImage(_editSessionSource.canvas, 1, false);
+            const previewMime = currentFile.type === 'image/png' ? 'image/png' : 'image/jpeg';
+            const blob = await new Promise((resolve) => {
+                previewCanvas.toBlob(resolve, previewMime, previewMime === 'image/jpeg' ? 0.88 : undefined);
+            });
+            if (!blob || generation !== editPreviewGeneration) return;
+
+            const previewUrl = URL.createObjectURL(blob);
+            if (editPreviewObjectUrl) URL.revokeObjectURL(editPreviewObjectUrl);
+            editPreviewObjectUrl = previewUrl;
+            editState.tempDataUrl = previewUrl;
+
+            if (DOM.cropSourceImage) {
+                DOM.cropSourceImage.style.filter = getEditFilterCss();
+                DOM.cropSourceImage.onload = () => {
+                    syncBoundsAndRevealPreview(generation, resetCropBox);
+                };
+                DOM.cropSourceImage.onerror = () => {
+                    if (generation !== editPreviewGeneration) return;
+                    DOM.editModal?.classList.remove('is-preview-loading');
+                    showToast('Failed to render edit preview.', { type: 'error' });
+                };
+                DOM.cropSourceImage.src = previewUrl;
+            }
+        } catch (err) {
+            console.error('Edit preview load failed:', err);
+            if (generation === editPreviewGeneration) {
+                DOM.editModal?.classList.remove('is-preview-loading');
+                showToast('Could not load image for editing.', { type: 'error' });
+            }
+        } finally {
+            if (previewCanvas) {
+                previewCanvas.width = 0;
+                previewCanvas.height = 0;
+            }
+        }
+    };
+
+    if (immediate) {
+        runPreviewTask();
+        return;
+    }
+
+    editPreviewFrame = requestAnimationFrame(() => {
+        editPreviewFrame = null;
+        editPreviewTimer = setTimeout(() => {
+            editPreviewTimer = null;
+            runPreviewTask();
         }, 30);
     });
 }
@@ -1391,6 +1510,11 @@ function endEditPointer() {
 
 export function closeEditInterface() {
     ++editPreviewGeneration;
+    stopEditContainerObserver();
+    if (editPreviewFrame !== null && typeof cancelAnimationFrame === 'function') {
+        cancelAnimationFrame(editPreviewFrame);
+        editPreviewFrame = null;
+    }
     if (editPreviewTimer !== null) {
         clearTimeout(editPreviewTimer);
         editPreviewTimer = null;
@@ -1400,6 +1524,7 @@ export function closeEditInterface() {
         editPreviewObjectUrl = null;
     }
     clearEditSessionSource();
+    resetCropWorkspaceVisualState();
     if (DOM.cropSourceImage) {
         DOM.cropSourceImage.onload = null;
         DOM.cropSourceImage.onerror = null;
@@ -1416,7 +1541,7 @@ export function closeEditInterface() {
     _lastFocusedBeforeEdit = null;
     DOM.editModal.setAttribute('aria-hidden', 'true');
     DOM.editModal.style.display = 'none';
-    DOM.editModal.classList.remove('fullscreen-mode', 'controls-open', 'is-crop-tab', 'is-stretch-preview');
+    DOM.editModal.classList.remove('fullscreen-mode', 'controls-open', 'is-crop-tab', 'is-stretch-preview', 'is-preview-loading');
     if (DOM.resizerFitOverlay) DOM.resizerFitOverlay.style.display = 'none';
     const editSidebar = DOM.editModal.querySelector('.edit-sidebar');
     if (editSidebar) editSidebar.classList.remove('controls-open');

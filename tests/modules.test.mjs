@@ -5,14 +5,15 @@ import path from 'node:path';
 import vm from 'node:vm';
 
 import { STATE, PAGE_PRESETS, MARGIN_SIZES } from '../js/modules/state.js?v=87';
-import { BlobVaultStore } from '../js/modules/blobVault.js?v=89';
+import { BlobVaultStore } from '../js/modules/blobVault.js?v=90';
 import {
     formatFileSize,
     getCustomBaseFilename,
     hasFiles,
     getFastImageDimensions,
+    prewarmFileBitmap,
     initGlobalRangeTouchGuard
-} from '../js/modules/mediaHelpers.js?v=95';
+} from '../js/modules/mediaHelpers.js?v=96';
 import {
     getPageDimensionsAndImageBounds,
     getQualityCacheBucketKey,
@@ -21,7 +22,7 @@ import {
     clearAllCompressionCaches,
     getFileSizeFingerprint,
     qualityRatioCache
-} from '../js/modules/compression.js?v=95';
+} from '../js/modules/compression.js?v=96';
 
 test('PAGE_PRESETS and MARGIN_SIZES expose expected point geometry', () => {
     assert.deepEqual(PAGE_PRESETS.a4, { name: 'A4', width: 595.28, height: 841.89 });
@@ -460,5 +461,50 @@ test('initGlobalRangeTouchGuard blocks uncommitted touch scroll inputs while all
     } finally {
         if (prevDoc === undefined) delete globalThis.document;
         else globalThis.document = prevDoc;
+    }
+});
+
+test('BlobVaultStore reconnects automatically after idle InvalidStateError and prewarmFileBitmap shares in-flight promise', async () => {
+    const store = new BlobVaultStore();
+    let openCalls = 0;
+    const expectedBlob = new Blob([new Uint8Array(768)], { type: 'image/jpeg' });
+    const closedDb = { id: 'closed' };
+    const healthyDb = { id: 'healthy' };
+    store._dbPromise = Promise.resolve(closedDb);
+    store._openDb = () => {
+        if (store._dbPromise) return store._dbPromise;
+        openCalls++;
+        store._dbPromise = Promise.resolve(healthyDb);
+        return store._dbPromise;
+    };
+    let readAttempts = 0;
+    store._readRecordFromDb = async (db) => {
+        readAttempts++;
+        if (db === closedDb) return { ok: false, blob: null, staleDb: true };
+        return { ok: true, blob: expectedBlob, staleDb: false };
+    };
+
+    const [gotA, gotB] = await Promise.all([store.get('resume-1'), store.get('resume-1')]);
+    assert.equal(gotA.size, 768);
+    assert.equal(gotB.size, 768);
+    assert.equal(openCalls, 1);
+    assert.equal(readAttempts, 2);
+
+    const prevCreateBitmap = globalThis.createImageBitmap;
+    let decodeCount = 0;
+    const mockBmp = { width: 100, height: 100, close: () => {} };
+    globalThis.createImageBitmap = async () => {
+        decodeCount++;
+        return mockBmp;
+    };
+    try {
+        const fileObj = { id: 99, file: expectedBlob, _cachedBitmap: null };
+        const [p1, p2] = await Promise.all([prewarmFileBitmap(fileObj), prewarmFileBitmap(fileObj)]);
+        assert.equal(p1, mockBmp);
+        assert.equal(p2, mockBmp);
+        assert.equal(decodeCount, 1);
+    } finally {
+        if (prevCreateBitmap === undefined) delete globalThis.createImageBitmap;
+        else globalThis.createImageBitmap = prevCreateBitmap;
     }
 });

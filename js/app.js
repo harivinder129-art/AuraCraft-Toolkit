@@ -4,9 +4,9 @@
 
 import { STATE, DOM } from './modules/state.js?v=87';
 import { initTheme, toggleTheme } from './modules/theme.js?v=87';
-import { blobVault } from './modules/blobVault.js?v=89';
-import { hasFiles, bindArrowKeyNav, initGlobalRangeTouchGuard, showToast } from './modules/mediaHelpers.js?v=95';
-import { debouncedRecalculate } from './modules/compression.js?v=95';
+import { blobVault } from './modules/blobVault.js?v=90';
+import { hasFiles, bindArrowKeyNav, initGlobalRangeTouchGuard, prewarmFileBitmap, showToast } from './modules/mediaHelpers.js?v=96';
+import { debouncedRecalculate } from './modules/compression.js?v=96';
 import {
     setPdfExportCallbacks,
     initStickyMenuAccessibility,
@@ -18,14 +18,14 @@ import {
     saveZipImages,
     downloadSingleImage,
     downloadSinglePDF
-} from './modules/pdfExport.js?v=95';
+} from './modules/pdfExport.js?v=96';
 import {
     isEditModalOpen,
     initEditEvents,
     openEditInterface,
     resetEdits,
     cleanupEditResources
-} from './modules/editor.js?v=97';
+} from './modules/editor.js?v=99';
 import {
     setMobileActiveTab,
     initWorkspaceListDelegation,
@@ -36,14 +36,14 @@ import {
     renderVirtualLayoutPreview,
     navigatePreview,
     cleanupWorkspaceMemoryOnExit
-} from './modules/workspaceUI.js?v=104';
+} from './modules/workspaceUI.js?v=105';
 import {
     handleFileSelection,
     handlePasteEvent,
     handlePasteButtonClick,
     applyBatchQuality,
     processFiles
-} from './modules/intake.js?v=103';
+} from './modules/intake.js?v=104';
 
 if (typeof pdfjsLib !== 'undefined') {
     pdfjsLib.GlobalWorkerOptions.workerSrc = 'lib/pdf.worker.min.js';
@@ -150,6 +150,17 @@ function initOfflineLifecycle() {
         cleanupEditResources();
         cleanupWorkspaceMemoryOnExit();
     });
+
+    if (typeof document !== 'undefined') {
+        document.addEventListener('visibilitychange', () => {
+            if (document.visibilityState !== 'visible') return;
+            blobVault.ensureConnection().catch(() => { });
+            if (STATE.files.length > 0 && !isEditModalOpen()) {
+                const activeFile = STATE.files[STATE.activePageIdx] || STATE.files[0];
+                if (activeFile) prewarmFileBitmap(activeFile);
+            }
+        });
+    }
 
     if ('serviceWorker' in navigator) {
         const hadController = Boolean(navigator.serviceWorker.controller);

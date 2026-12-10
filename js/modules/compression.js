@@ -10,7 +10,7 @@ import {
     loadImageElementFromBlob,
     formatFileSize,
     delay
-} from './mediaHelpers.js?v=95';
+} from './mediaHelpers.js?v=96';
 
 export function updateSizeBadge(badge, label, bytes, options = {}) {
     if (!badge) return;
@@ -149,7 +149,7 @@ function getSharedOffscreenCanvas(width, height) {
 
 function scheduleSharedCanvasCleanup() {
     if (_sharedCanvasCleanupTimer) clearTimeout(_sharedCanvasCleanupTimer);
-    const timeoutMs = isMobileDevice() ? 4000 : 8000;
+    const timeoutMs = isMobileDevice() ? 15000 : 20000;
     _sharedCanvasCleanupTimer = setTimeout(() => {
         _sharedCanvasCleanupTimer = null;
         if (_sharedOffscreenCanvas) {
@@ -188,7 +188,7 @@ function getSharedDomCanvas(width, height) {
 
 function scheduleSharedDomCanvasCleanup() {
     if (_sharedDomCleanupTimer) clearTimeout(_sharedDomCleanupTimer);
-    const timeoutMs = isMobileDevice() ? 4000 : 8000;
+    const timeoutMs = isMobileDevice() ? 15000 : 20000;
     _sharedDomCleanupTimer = setTimeout(() => {
         _sharedDomCleanupTimer = null;
         if (_sharedDomCanvas) {
@@ -238,7 +238,7 @@ function buildQualityResult(jpegBlob) {
 }
 
 // Fast Hardware-Accelerated Quality Compressor (Exact Original Dimensions, Single-Pass)
-export async function processQualityRatio(sourceData, mimeType, quality, knownByteSize = null, fileObj = null, onlyByteSize = false) {
+export async function processQualityRatio(sourceData, mimeType, quality, knownByteSize = null, fileObj = null, onlyByteSize = false, keepBitmap = false) {
     const isJpeg = (mimeType === 'image/jpeg' || mimeType === 'image/jpg');
 
     if (quality === 100 && isJpeg) {
@@ -300,15 +300,20 @@ export async function processQualityRatio(sourceData, mimeType, quality, knownBy
             sourceBlob = sourceData;
         }
 
-        // Step 1: Pre-warm / reuse decoded ImageBitmap (0ms subsequent draw lag)
-        const hadCachedBitmap = Boolean(fileObj && fileObj._cachedBitmap);
-        let bitmap = hadCachedBitmap ? fileObj._cachedBitmap : null;
+        // Step 1: Pre-warm / reuse decoded ImageBitmap (0ms subsequent draw lag; share in-flight prewarm decode)
+        let bitmap = fileObj ? fileObj._cachedBitmap : null;
+        if (!bitmap && fileObj && fileObj._bitmapPromise) {
+            try {
+                await fileObj._bitmapPromise;
+                bitmap = fileObj._cachedBitmap || null;
+            } catch (_) { }
+        }
         let createdTempBitmap = false;
         if (!bitmap && sourceBlob && typeof createImageBitmap === 'function') {
             try {
                 bitmap = await createImageBitmap(sourceBlob);
                 createdTempBitmap = true;
-                if (fileObj && !(onlyByteSize && isMobileDevice())) {
+                if (fileObj && (!onlyByteSize || keepBitmap || !isMobileDevice())) {
                     setCachedBitmap(fileObj, bitmap);
                     createdTempBitmap = false;
                 }
@@ -592,7 +597,7 @@ export function scheduleSizeBadgeUpdates(dirtyIndex = null) {
     });
 }
 
-async function processStaleIndexesInBatches(indexes, generation) {
+async function processStaleIndexesInBatches(indexes, generation, keepBitmap = false) {
     const batchSize = getCanvasConcurrency();
     let lastUiFlushMs = performance.now();
     let processedSinceYield = 0;
@@ -601,7 +606,7 @@ async function processStaleIndexesInBatches(indexes, generation) {
         if (generation !== imageEstimateGeneration) return;
         const batch = indexes.slice(start, start + batchSize);
         await Promise.all(batch.map(index =>
-            calculateSingleImagePdfSize(STATE.files[index], index, generation, false)
+            calculateSingleImagePdfSize(STATE.files[index], index, generation, false, keepBitmap)
         ));
         processedSinceYield += batch.length;
         const now = performance.now();
@@ -615,7 +620,7 @@ async function processStaleIndexesInBatches(indexes, generation) {
     scheduleSizeBadgeUpdates();
 }
 
-async function calculateSingleImagePdfSize(fileObj, index, generation, notifyUi = true) {
+async function calculateSingleImagePdfSize(fileObj, index, generation, notifyUi = true, keepBitmap = false) {
     if (!fileObj || generation !== imageEstimateGeneration) return;
     const quality = fileObj.quality || 100;
     const processedImage = await processQualityRatio(
@@ -624,7 +629,8 @@ async function calculateSingleImagePdfSize(fileObj, index, generation, notifyUi 
         quality,
         fileObj.currentBytes || fileObj.originalBytes,
         fileObj,
-        true
+        true,
+        keepBitmap
     );
     if (generation !== imageEstimateGeneration) return;
     const fingerprint = getFileSizeFingerprint(fileObj);
@@ -708,7 +714,8 @@ export function recalculateEstimatedPDFSize(targetIndex = null) {
 
     if (staleIndexes.length > 0) {
         imageEstimateGeneration++;
-        processStaleIndexesInBatches(staleIndexes, imageEstimateGeneration)
+        const keepActiveBitmap = targetIndex !== null;
+        processStaleIndexesInBatches(staleIndexes, imageEstimateGeneration, keepActiveBitmap)
             .catch(error => console.warn('Failed to calculate individual image size:', error));
     }
 }

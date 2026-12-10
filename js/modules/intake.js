@@ -3,7 +3,7 @@
    ========================================================================== */
 
 import { STATE, DOM } from './state.js?v=87';
-import { blobVault } from './blobVault.js?v=89';
+import { blobVault } from './blobVault.js?v=90';
 import {
     isMobileDevice,
     closeAllCachedBitmaps,
@@ -11,20 +11,20 @@ import {
     getFastImageDimensions,
     createMicroThumbnail,
     formatFileSize
-} from './mediaHelpers.js?v=95';
+} from './mediaHelpers.js?v=96';
 import {
     getTrueHardwarePowerForHeic,
     prewarmHeicWorker,
     transcodeHeicIfNeeded
-} from './heic.js?v=95';
+} from './heic.js?v=96';
 import {
     updateSizeBadge,
     processQualityRatio,
     getFileSizeFingerprint,
     debouncedRecalculate
-} from './compression.js?v=95';
-import { updateStickyProgress } from './pdfExport.js?v=95';
-import { updateUIState } from './workspaceUI.js?v=104';
+} from './compression.js?v=96';
+import { updateStickyProgress } from './pdfExport.js?v=96';
+import { updateUIState } from './workspaceUI.js?v=105';
 
 /* ==========================================================================
    File Reading & Loading State Mechanics

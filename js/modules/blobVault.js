@@ -60,9 +60,21 @@ function isQuotaError(err) {
     return name === 'QuotaExceededError' || name === 'NS_ERROR_DOM_QUOTA_REACHED' || /quota/i.test(msg);
 }
 
+function isStaleDbError(err) {
+    if (!err) return false;
+    const name = String(err.name || '');
+    const msg = String(err.message || '');
+    return (
+        name === 'InvalidStateError' ||
+        name === 'TransactionInactiveError' ||
+        /closing|closed|not open|connection/i.test(msg)
+    );
+}
+
 export class BlobVaultStore {
     constructor() {
         this._dbPromise = null;
+        this._dbInstance = null;
         this._idbDisabled = false;
         this._hotCache = new Map();      // key -> { blob, size }
         this._hotBytes = 0;
@@ -70,6 +82,7 @@ export class BlobVaultStore {
         this._fallbackBlobs = new Map(); // key -> { blob, size } (only when IDB unavailable or write fails)
         this._fallbackBytes = 0;
         this._pendingWrites = new Map(); // key -> Promise<boolean>
+        this._inflightGets = new Map();  // key -> Promise<Blob|null>
         this._pendingBytes = 0;
         this._writeQueue = [];
         this._drainPromise = null;
@@ -126,6 +139,33 @@ export class BlobVaultStore {
         this._fallbackBlobs.delete(key);
     }
 
+    _invalidateDb(expectedDb = null) {
+        if (!expectedDb || this._dbInstance === expectedDb || this._dbInstance === null) {
+            this._dbPromise = null;
+            this._dbInstance = null;
+        }
+    }
+
+    async ensureConnection() {
+        if (this._idbDisabled) return null;
+        const db = await this._openDb();
+        if (!db) return null;
+        try {
+            // Verify handle was not silently closed while tab slept in background
+            const tx = db.transaction(STORE_NAME, 'readonly');
+            if (typeof tx.abort === 'function') {
+                try { tx.abort(); } catch (_) { }
+            }
+            return db;
+        } catch (err) {
+            if (isStaleDbError(err)) {
+                this._invalidateDb(db);
+                return await this._openDb();
+            }
+            return db;
+        }
+    }
+
     _openDb() {
         if (this._idbDisabled || typeof indexedDB === 'undefined') {
             this._idbDisabled = true;
@@ -133,12 +173,20 @@ export class BlobVaultStore {
         }
         if (this._dbPromise) return this._dbPromise;
 
-        this._dbPromise = new Promise((resolve) => {
+        const openPromise = new Promise((resolve) => {
             let settled = false;
             const finish = (db) => {
                 if (settled) return;
                 settled = true;
-                if (!db) this._idbDisabled = true;
+                if (!db) {
+                    if (this._dbPromise === openPromise) {
+                        this._dbPromise = null;
+                        this._dbInstance = null;
+                    }
+                    this._idbDisabled = true;
+                } else if (this._dbPromise === openPromise) {
+                    this._dbInstance = db;
+                }
                 resolve(db);
             };
 
@@ -157,7 +205,10 @@ export class BlobVaultStore {
                     const db = e.target.result;
                     db.onversionchange = () => {
                         try { db.close(); } catch (_) { }
-                        this._dbPromise = null;
+                        this._invalidateDb(db);
+                    };
+                    db.onclose = () => {
+                        this._invalidateDb(db);
                     };
                     finish(db);
                 };
@@ -175,6 +226,7 @@ export class BlobVaultStore {
             }
         });
 
+        this._dbPromise = openPromise;
         return this._dbPromise;
     }
 
@@ -272,17 +324,17 @@ export class BlobVaultStore {
                 req.onerror = () => {
                     putErr = req.error || null;
                 };
-                tx.oncomplete = () => resolve({ ok: true, isQuota: false });
+                tx.oncomplete = () => resolve({ ok: true, isQuota: false, staleDb: false });
                 tx.onerror = () => {
                     const err = tx.error || putErr;
-                    resolve({ ok: false, isQuota: isQuotaError(err) });
+                    resolve({ ok: false, isQuota: isQuotaError(err), staleDb: isStaleDbError(err) });
                 };
                 tx.onabort = () => {
                     const err = tx.error || putErr;
-                    resolve({ ok: false, isQuota: isQuotaError(err) });
+                    resolve({ ok: false, isQuota: isQuotaError(err), staleDb: isStaleDbError(err) });
                 };
             } catch (err) {
-                resolve({ ok: false, isQuota: isQuotaError(err) });
+                resolve({ ok: false, isQuota: isQuotaError(err), staleDb: isStaleDbError(err) });
             }
         });
     }
@@ -311,17 +363,17 @@ export class BlobVaultStore {
                         if (!putErr && req.error) putErr = req.error;
                     };
                 }
-                tx.oncomplete = () => resolve({ ok: true, isQuota: false });
+                tx.oncomplete = () => resolve({ ok: true, isQuota: false, staleDb: false });
                 tx.onerror = () => {
                     const err = tx.error || putErr;
-                    resolve({ ok: false, isQuota: isQuotaError(err) });
+                    resolve({ ok: false, isQuota: isQuotaError(err), staleDb: isStaleDbError(err) });
                 };
                 tx.onabort = () => {
                     const err = tx.error || putErr;
-                    resolve({ ok: false, isQuota: isQuotaError(err) });
+                    resolve({ ok: false, isQuota: isQuotaError(err), staleDb: isStaleDbError(err) });
                 };
             } catch (err) {
-                resolve({ ok: false, isQuota: isQuotaError(err) });
+                resolve({ ok: false, isQuota: isQuotaError(err), staleDb: isStaleDbError(err) });
             }
         });
     }
@@ -354,8 +406,8 @@ export class BlobVaultStore {
             }
             if (active.length === 0) continue;
 
-            const db = await this._openDb();
-            if (!db) {
+            let activeDb = await this._openDb();
+            if (!activeDb) {
                 for (let i = 0; i < active.length; i++) {
                     const entry = active[i];
                     if (this._writeTokens.get(entry.key) === entry.token) {
@@ -366,9 +418,9 @@ export class BlobVaultStore {
                 continue;
             }
 
-            const writeChunk = (items) => items.length === 1
-                ? this._writeRecordToDb(db, items[0].key, items[0].blob)
-                : this._writeRecordsBatchToDb(db, items);
+            const writeChunk = (targetDb, items) => items.length === 1
+                ? this._writeRecordToDb(targetDb, items[0].key, items[0].blob)
+                : this._writeRecordsBatchToDb(targetDb, items);
 
             let stillCurrent = active.filter(e => this._writeTokens.get(e.key) === e.token);
             for (let i = 0; i < active.length; i++) {
@@ -378,7 +430,20 @@ export class BlobVaultStore {
             }
             if (stillCurrent.length === 0) continue;
 
-            let result = await writeChunk(stillCurrent);
+            let result = await writeChunk(activeDb, stillCurrent);
+            if (!result.ok && result.staleDb) {
+                this._invalidateDb(activeDb);
+                activeDb = await this._openDb();
+                stillCurrent = stillCurrent.filter(e => {
+                    if (this._writeTokens.get(e.key) === e.token) return true;
+                    e.resolve(false);
+                    return false;
+                });
+                if (stillCurrent.length === 0) continue;
+                if (activeDb) {
+                    result = await writeChunk(activeDb, stillCurrent);
+                }
+            }
             if (!result.ok && result.isQuota) {
                 await this.cleanupStaleRecords();
                 stillCurrent = stillCurrent.filter(e => {
@@ -387,7 +452,9 @@ export class BlobVaultStore {
                     return false;
                 });
                 if (stillCurrent.length === 0) continue;
-                result = await writeChunk(stillCurrent);
+                if (activeDb) {
+                    result = await writeChunk(activeDb, stillCurrent);
+                }
             }
 
             for (let i = 0; i < stillCurrent.length; i++) {
@@ -448,6 +515,45 @@ export class BlobVaultStore {
         }
     }
 
+    _readRecordFromDb(db, key) {
+        return new Promise((resolve) => {
+            let settled = false;
+            const finish = (res) => {
+                if (settled) return;
+                settled = true;
+                clearTimeout(timeoutId);
+                resolve(res);
+            };
+            const timeoutId = setTimeout(() => finish({ ok: false, blob: null, staleDb: true }), 2500);
+
+            try {
+                const tx = db.transaction(STORE_NAME, 'readonly');
+                const req = tx.objectStore(STORE_NAME).get(key);
+                req.onsuccess = () => {
+                    const rec = req.result;
+                    if (rec && rec.blob) {
+                        let resolvedBlob = rec.blob;
+                        if (rec.name && typeof File !== 'undefined' && !(resolvedBlob instanceof File)) {
+                            try {
+                                resolvedBlob = new File([resolvedBlob], rec.name, {
+                                    type: rec.type || resolvedBlob.type || 'image/jpeg'
+                                });
+                            } catch (_) { }
+                        }
+                        finish({ ok: true, blob: resolvedBlob, staleDb: false });
+                    } else {
+                        finish({ ok: true, blob: null, staleDb: false });
+                    }
+                };
+                req.onerror = () => finish({ ok: false, blob: null, staleDb: isStaleDbError(req.error) });
+                tx.onerror = () => finish({ ok: false, blob: null, staleDb: isStaleDbError(tx.error || req.error) });
+                tx.onabort = () => finish({ ok: false, blob: null, staleDb: isStaleDbError(tx.error || req.error) });
+            } catch (err) {
+                finish({ ok: false, blob: null, staleDb: isStaleDbError(err) });
+            }
+        });
+    }
+
     async get(key) {
         if (!key) return null;
 
@@ -471,36 +577,39 @@ export class BlobVaultStore {
             if (afterFb) return afterFb.blob;
         }
 
-        const db = await this._openDb();
-        if (!db) return null;
+        if (this._inflightGets.has(key)) {
+            return await this._inflightGets.get(key);
+        }
 
-        return await new Promise((resolve) => {
-            try {
-                const tx = db.transaction(STORE_NAME, 'readonly');
-                const req = tx.objectStore(STORE_NAME).get(key);
-                req.onsuccess = () => {
-                    const rec = req.result;
-                    if (rec && rec.blob) {
-                        let resolvedBlob = rec.blob;
-                        if (rec.name && typeof File !== 'undefined' && !(resolvedBlob instanceof File)) {
-                            try {
-                                resolvedBlob = new File([resolvedBlob], rec.name, {
-                                    type: rec.type || resolvedBlob.type || 'image/jpeg'
-                                });
-                            } catch (_) { }
-                        }
-                        this._persistedKeys.add(key);
-                        this._touchHot(key, resolvedBlob);
-                        resolve(resolvedBlob);
-                    } else {
-                        resolve(null);
-                    }
-                };
-                req.onerror = () => resolve(null);
-            } catch (_) {
-                resolve(null);
+        const getPromise = (async () => {
+            let db = await this._openDb();
+            if (!db) return null;
+
+            let res = await this._readRecordFromDb(db, key);
+            if (!res.ok && res.staleDb) {
+                this._invalidateDb(db);
+                db = await this._openDb();
+                if (db) {
+                    res = await this._readRecordFromDb(db, key);
+                }
             }
-        });
+
+            if (res.ok && res.blob) {
+                this._persistedKeys.add(key);
+                this._touchHot(key, res.blob);
+                return res.blob;
+            }
+            return null;
+        })();
+
+        this._inflightGets.set(key, getPromise);
+        try {
+            return await getPromise;
+        } finally {
+            if (this._inflightGets.get(key) === getPromise) {
+                this._inflightGets.delete(key);
+            }
+        }
     }
 
     async delete(key) {

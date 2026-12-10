@@ -3,7 +3,7 @@
    ========================================================================== */
 
 import { STATE, DOM, PAGE_PRESETS, MARGIN_SIZES } from './state.js?v=87';
-import { blobVault } from './blobVault.js?v=89';
+import { blobVault } from './blobVault.js?v=90';
 import {
     hasFiles,
     prewarmFileBitmap,
@@ -11,7 +11,7 @@ import {
     getCurrentBlob,
     showToast,
     formatFileSize
-} from './mediaHelpers.js?v=95';
+} from './mediaHelpers.js?v=96';
 import {
     updateSizeBadge,
     clearQualityCacheForFile,
@@ -20,9 +20,9 @@ import {
     getFileSizeFingerprint,
     debouncedRecalculate,
     recalculateEstimatedPDFSize
-} from './compression.js?v=95';
-import { terminateAllHeicWorkers } from './heic.js?v=95';
-import { closeAllStickyDropdowns } from './pdfExport.js?v=95';
+} from './compression.js?v=96';
+import { terminateAllHeicWorkers } from './heic.js?v=96';
+import { closeAllStickyDropdowns } from './pdfExport.js?v=96';
 
 let _listDelegationInitialized = false;
 let _scrollbarRafId = 0;
