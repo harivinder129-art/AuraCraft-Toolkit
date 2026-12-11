@@ -1,10 +1,10 @@
-const CACHE_NAME = 'pictopdf-v73';
+const CACHE_NAME = 'pictopdf-v76';
 
 const CORE_ASSETS = [
   './',
   './index.html',
   './manifest.json',
-  './css/styles.css?v=130',
+  './css/styles.css?v=133',
   './js/app.js?v=107',
   './js/modules/state.js?v=87',
   './js/modules/theme.js?v=87',
@@ -38,7 +38,7 @@ const OPTIONAL_ASSETS = [
 const ASSETS_TO_CACHE = [...CORE_ASSETS, ...OPTIONAL_ASSETS];
 const ESSENTIAL_SHELL_ASSETS = [
   './index.html',
-  './css/styles.css?v=130',
+  './css/styles.css?v=133',
   './js/app.js?v=107'
 ];
 
