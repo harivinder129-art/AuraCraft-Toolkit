@@ -2,7 +2,7 @@
    PicToPDF Workspace Grid, Virtual Layout Preview, Undo Stash & Delegated Card Actions
    ========================================================================== */
 
-import { STATE, DOM, PAGE_PRESETS, MARGIN_SIZES } from './state.js?v=87';
+import { STATE, DOM, PAGE_PRESETS, MARGIN_SIZES } from './state.js?v=90';
 import { blobVault } from './blobVault.js?v=90';
 import {
     hasFiles,
@@ -10,8 +10,9 @@ import {
     closeAllCachedBitmaps,
     getCurrentBlob,
     showToast,
-    formatFileSize
-} from './mediaHelpers.js?v=96';
+    formatFileSize,
+    syncSliderFill
+} from './mediaHelpers.js?v=98';
 import {
     updateSizeBadge,
     clearQualityCacheForFile,
@@ -20,9 +21,9 @@ import {
     getFileSizeFingerprint,
     debouncedRecalculate,
     recalculateEstimatedPDFSize
-} from './compression.js?v=96';
-import { terminateAllHeicWorkers } from './heic.js?v=96';
-import { closeAllStickyDropdowns } from './pdfExport.js?v=96';
+} from './compression.js?v=98';
+import { terminateAllHeicWorkers } from './heic.js?v=98';
+import { closeAllStickyDropdowns } from './pdfExport.js?v=98';
 
 let _listDelegationInitialized = false;
 let _scrollbarRafId = 0;
@@ -271,6 +272,7 @@ export function initWorkspaceListDelegation(handlers = {}) {
         const ctx = getCardContext(slider);
         if (!ctx) return;
         const val = parseInt(slider.value, 10);
+        syncSliderFill(slider);
         ctx.fileObj.quality = val;
         const badge = ctx.itemNode.querySelector('.inline-quality-badge');
         if (badge) badge.textContent = val === 100 ? 'Original' : `${val}%`;
@@ -697,14 +699,51 @@ function isFileEdited(fileObj) {
     return Boolean(
         fileObj.isEdited ||
         fileObj.editCount ||
-        fileObj.filters ||
         fileObj.rotation ||
         fileObj.flipH ||
         fileObj.flipV ||
+        (fileObj.filters && (
+            fileObj.filters.brightness !== 100 ||
+            fileObj.filters.contrast !== 100 ||
+            fileObj.filters.grayscale > 0 ||
+            fileObj.filters.sepia > 0
+        )) ||
         (fileObj.pageSizeOverride && fileObj.pageSizeOverride !== 'global') ||
         (fileObj.marginOverride && fileObj.marginOverride !== 'global') ||
         (fileObj.resize && fileObj.resize.dirty)
     );
+}
+
+function getEditBadgeSummary(fileObj) {
+    const tags = [];
+    const hasFilters = Boolean(fileObj.filters && (
+        fileObj.filters.brightness !== 100 ||
+        fileObj.filters.contrast !== 100 ||
+        fileObj.filters.grayscale > 0 ||
+        fileObj.filters.sepia > 0
+    ));
+    const hasResize = Boolean(fileObj.resize && fileObj.resize.dirty);
+    const hasLayout = Boolean(
+        (fileObj.pageSizeOverride && fileObj.pageSizeOverride !== 'global') ||
+        (fileObj.marginOverride && fileObj.marginOverride !== 'global')
+    );
+    const hasCropOrTransform = Boolean(
+        fileObj.rotation ||
+        fileObj.flipH ||
+        fileObj.flipV ||
+        (fileObj.isEdited && !hasFilters && !hasResize && !hasLayout)
+    );
+
+    if (hasCropOrTransform) tags.push('Cropped');
+    if (hasFilters) tags.push('Filtered');
+    if (hasResize) tags.push('Resized');
+    if (hasLayout) tags.push('Layout');
+
+    if (tags.length === 0) return null;
+    if (tags.length === 1) {
+        return { label: tags[0], title: `Active edit: ${tags[0]}` };
+    }
+    return { label: `Edited (${tags.length})`, title: `Active edits: ${tags.join(' • ')}` };
 }
 
 function createImageCardElement(key) {
@@ -792,13 +831,15 @@ function syncImageCardElement(item, fileObj, index, totalCount) {
 
     const titleRow = item.querySelector('.node-title-row');
     if (titleRow) {
+        const badgeSummary = isEdited ? getEditBadgeSummary(fileObj) : null;
         const existingBadge = titleRow.querySelector('.cropped-badge');
-        if (isEdited && !existingBadge) {
-            const b = document.createElement('span');
+        if (badgeSummary) {
+            const b = existingBadge || document.createElement('span');
             b.className = 'badge cropped-badge';
-            b.textContent = 'Edited';
-            titleRow.appendChild(b);
-        } else if (!isEdited && existingBadge) {
+            if (b.textContent !== badgeSummary.label) b.textContent = badgeSummary.label;
+            b.title = badgeSummary.title;
+            if (!existingBadge) titleRow.appendChild(b);
+        } else if (existingBadge) {
             existingBadge.remove();
         }
     }
@@ -829,6 +870,7 @@ function syncImageCardElement(item, fileObj, index, totalCount) {
         slider.setAttribute('data-index', String(index));
         slider.setAttribute('aria-label', `Compression quality for ${fileObj.name}`);
         if (Number(slider.value) !== currentQuality) slider.value = currentQuality;
+        syncSliderFill(slider);
     }
     const qBadge = item.querySelector('.inline-quality-badge');
     if (qBadge) {
@@ -838,6 +880,8 @@ function syncImageCardElement(item, fileObj, index, totalCount) {
 
     const actionBtns = item.querySelector('.node-action-buttons');
     if (actionBtns) {
+        const editBtn = actionBtns.querySelector('.btn-crop-node[data-action="edit"]');
+        if (editBtn) editBtn.classList.toggle('has-edits', isEdited);
         const existingReset = actionBtns.querySelector('.btn-crop-node-reset');
         if (isEdited && !existingReset) {
             const resetBtn = document.createElement('button');

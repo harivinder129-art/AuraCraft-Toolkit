@@ -2,7 +2,7 @@
    PicToPDF Shared Media, Blob, Dimension & Formatting Helpers
    ========================================================================== */
 
-import { STATE } from './state.js?v=87';
+import { STATE } from './state.js?v=90';
 import { blobVault } from './blobVault.js?v=90';
 
 export function isMobileDevice() {
@@ -397,6 +397,17 @@ export function bindArrowKeyNav(container, itemSelector, options = {}) {
     });
 }
 
+export function syncSliderFill(slider) {
+    if (!slider || !slider.style || typeof slider.style.setProperty !== 'function') return;
+    const min = parseFloat(slider.min);
+    const max = parseFloat(slider.max);
+    const val = parseFloat(slider.value);
+    const lo = Number.isFinite(min) ? min : 0;
+    const hi = Number.isFinite(max) && max > lo ? max : 100;
+    const pct = Math.max(0, Math.min(100, ((val - lo) / (hi - lo)) * 100));
+    slider.style.setProperty('--slider-pct', `${pct.toFixed(1)}%`);
+}
+
 let _globalRangeTouchGuardInitialized = false;
 
 /**
@@ -422,6 +433,7 @@ export function initGlobalRangeTouchGuard() {
         if (!session) return;
         if (session.isTouch && (cancelled || !session.committed)) {
             slider.value = session.startValue;
+            syncSliderFill(slider);
             session.aborted = true;
         }
         setTimeout(() => {
@@ -469,6 +481,7 @@ export function initGlobalRangeTouchGuard() {
         const session = sessions.get(slider);
         if (!session || !session.isTouch || session.committed) return;
         slider.value = session.startValue;
+        syncSliderFill(slider);
         e.stopImmediatePropagation();
     };
 

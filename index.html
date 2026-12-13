@@ -3,7 +3,7 @@
 
 <head>
     <meta charset="UTF-8">
-    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
     <meta name="description"
         content="PicToPDF is a premium client-side Image to PDF Converter. Convert images to PDF in exact original dimensions or custom page formats instantly. 100% secure, offline-capable, and gorgeous.">
     <title>PicToPDF — Premium Image to PDF Converter</title>
@@ -19,7 +19,7 @@
     <script src="lib/jszip.min.js"></script>
     <!-- PWA & Mobile Meta Tags -->
     <link rel="manifest" href="manifest.json">
-    <meta name="theme-color" content="#0b0b0d">
+    <meta name="theme-color" content="#000000">
     <meta name="mobile-web-app-capable" content="yes">
     <meta name="apple-mobile-web-app-capable" content="yes">
     <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
@@ -31,27 +31,83 @@
     <link rel="icon" type="image/png" sizes="192x192" href="assets/icons/icon-192.png">
 
     <!-- Stylesheets -->
-    <link rel="stylesheet" href="css/styles.css?v=130">
+    <link rel="stylesheet" href="css/styles.css?v=140">
 
 </head>
 
 <body class="dark-theme">
     <script>
-        // Immediate theme preference initialization to prevent flash
+        // Immediate theme, accent, text-scale, and tone initialization to prevent flash
         (function () {
-            const paramTheme = new URLSearchParams(window.location.search).get('theme');
-            let stored = null;
-            try { stored = localStorage.getItem('pictopdf_theme'); } catch (_) {}
+            const params = new URLSearchParams(window.location.search);
+            const paramTheme = params.get('theme');
+            const paramAccent = params.get('accent');
+            const paramScale = params.get('scale');
+            const paramTone = params.get('tone');
+            let stored = null, storedAccent = null, storedScale = null, storedTone = null;
+            try {
+                stored = localStorage.getItem('pictopdf_theme');
+                storedAccent = localStorage.getItem('pictopdf_accent');
+                storedScale = localStorage.getItem('pictopdf_text_scale');
+                storedTone = localStorage.getItem('pictopdf_tone');
+            } catch (_) { }
+
+            const validAccents = [
+                'classic',
+                'amber-forest', 'sand-sage', 'ochre-gold', 'sky-amber',
+                'glacier-teal', 'slate-mist', 'cobalt-ocean', 'sunset-cobalt'
+            ];
+            const legacyAliases = {
+                cobalt: 'cobalt-ocean',
+                teal: 'glacier-teal',
+                indigo: 'cobalt-ocean',
+                graphite: 'slate-mist'
+            };
+            const normalizeAccent = (val) => validAccents.includes(val) ? val : (legacyAliases[val] || null);
+            const accent = normalizeAccent(paramAccent) || normalizeAccent(storedAccent) || 'classic';
+            const scale = ['compact', 'default', 'large'].includes(paramScale)
+                ? paramScale
+                : ['compact', 'default', 'large'].includes(storedScale) ? storedScale : 'default';
+            const tone = ['balanced', 'warm', 'contrast'].includes(paramTone)
+                ? paramTone
+                : ['balanced', 'warm', 'contrast'].includes(storedTone) ? storedTone : 'balanced';
+
+            document.documentElement.setAttribute('data-text-scale', scale);
+            document.body.setAttribute('data-accent', accent);
+            document.body.setAttribute('data-text-scale', scale);
+            document.body.setAttribute('data-tone', tone);
+
             const useDark = (paramTheme === 'dark' || paramTheme === 'light')
                 ? paramTheme === 'dark'
                 : (stored === 'dark' || stored === 'light')
                     ? stored === 'dark'
                     : window.matchMedia('(prefers-color-scheme: dark)').matches;
+            const paletteMetaColors = {
+                classic: { dark: '#000000', light: '#f1f2f6' },
+                'amber-forest': { dark: '#111d19', light: '#f8efe9' },
+                'sand-sage': { dark: '#151c1c', light: '#f8efe9' },
+                'ochre-gold': { dark: '#1b1b16', light: '#f8efe5' },
+                'sky-amber': { dark: '#1a1b18', light: '#f0f3d6' },
+                'glacier-teal': { dark: '#141c17', light: '#ebf2fb' },
+                'slate-mist': { dark: '#161c1b', light: '#edf1f8' },
+                'cobalt-ocean': { dark: '#101c23', light: '#edf0fb' },
+                'sunset-cobalt': { dark: '#131c22', light: '#f8eef6' }
+            };
+            const toneMetaColors = {
+                warm: { dark: '#171411', light: '#f2ede3' },
+                contrast: { dark: '#06080c', light: '#edf1f7' }
+            };
+            const meta = document.querySelector('meta[name="theme-color"]');
             if (!useDark) {
                 document.body.classList.remove('dark-theme');
                 document.body.classList.add('light-theme');
-                const meta = document.querySelector('meta[name="theme-color"]');
-                if (meta) meta.setAttribute('content', '#f2f2f7');
+            }
+            if (meta) {
+                const mode = useDark ? 'dark' : 'light';
+                const resolvedMeta = (tone !== 'balanced' && toneMetaColors[tone])
+                    ? toneMetaColors[tone][mode]
+                    : (paletteMetaColors[accent] || paletteMetaColors.classic)[mode];
+                meta.setAttribute('content', resolvedMeta || '#000000');
             }
         })();
     </script>
@@ -94,6 +150,100 @@
                     title="Paste Image or PDF from Clipboard (Ctrl+V)">
                     <i data-lucide="clipboard"></i> Paste
                 </button>
+                <div class="header-menu-wrapper" id="headerDisplayMenuWrapper">
+                    <button type="button" class="btn btn-primary btn-icon-only header-more-btn" id="btnHeaderMore"
+                        title="Display &amp; Comfort" aria-label="Display and Comfort Settings" aria-expanded="false"
+                        aria-haspopup="dialog" aria-controls="headerDisplayMenu">
+                        <i data-lucide="more-vertical"></i>
+                    </button>
+                    <div class="glass-card header-menu-card" id="headerDisplayMenu" role="dialog"
+                        aria-label="Display and Comfort" aria-hidden="true">
+                        <div class="header-menu-heading">
+                            <i data-lucide="eye"></i>
+                            <span>Display &amp; Comfort</span>
+                        </div>
+                        <div class="setting-group setting-group-stacked">
+                            <div class="setting-label-between">
+                                <span class="setting-label" id="accentLabel">Color Palette</span>
+                                <span class="palette-active-name" id="paletteActiveName">Classic</span>
+                            </div>
+                            <div class="accent-swatch-group" id="accentSelector" role="radiogroup"
+                                aria-labelledby="accentLabel">
+                                <button type="button" class="accent-swatch-btn accent-classic-btn active"
+                                    data-value="classic" role="radio" aria-checked="true" aria-label="Classic Default"
+                                    title="Classic Default">
+                                    <span class="accent-swatch-dot" data-swatch="classic"></span>
+                                    <span class="accent-classic-title">Classic</span>
+                                    <span class="accent-default-tag">Default</span>
+                                </button>
+                                <button type="button" class="accent-swatch-btn" data-value="amber-forest" role="radio"
+                                    aria-checked="false" aria-label="Amber Forest" title="Amber Forest">
+                                    <span class="accent-swatch-pill" data-swatch="amber-forest"></span>
+                                    <span class="sr-only">Amber Forest</span>
+                                </button>
+                                <button type="button" class="accent-swatch-btn" data-value="sand-sage" role="radio"
+                                    aria-checked="false" aria-label="Sand Sage" title="Sand Sage">
+                                    <span class="accent-swatch-pill" data-swatch="sand-sage"></span>
+                                    <span class="sr-only">Sand Sage</span>
+                                </button>
+                                <button type="button" class="accent-swatch-btn" data-value="ochre-gold" role="radio"
+                                    aria-checked="false" aria-label="Ochre Gold" title="Ochre Gold">
+                                    <span class="accent-swatch-pill" data-swatch="ochre-gold"></span>
+                                    <span class="sr-only">Ochre Gold</span>
+                                </button>
+                                <button type="button" class="accent-swatch-btn" data-value="sky-amber" role="radio"
+                                    aria-checked="false" aria-label="Sky Amber" title="Sky Amber">
+                                    <span class="accent-swatch-pill" data-swatch="sky-amber"></span>
+                                    <span class="sr-only">Sky Amber</span>
+                                </button>
+                                <button type="button" class="accent-swatch-btn" data-value="glacier-teal" role="radio"
+                                    aria-checked="false" aria-label="Glacier Teal" title="Glacier Teal">
+                                    <span class="accent-swatch-pill" data-swatch="glacier-teal"></span>
+                                    <span class="sr-only">Glacier Teal</span>
+                                </button>
+                                <button type="button" class="accent-swatch-btn" data-value="slate-mist" role="radio"
+                                    aria-checked="false" aria-label="Slate Mist" title="Slate Mist">
+                                    <span class="accent-swatch-pill" data-swatch="slate-mist"></span>
+                                    <span class="sr-only">Slate Mist</span>
+                                </button>
+                                <button type="button" class="accent-swatch-btn" data-value="cobalt-ocean" role="radio"
+                                    aria-checked="false" aria-label="Cobalt Ocean" title="Cobalt Ocean">
+                                    <span class="accent-swatch-pill" data-swatch="cobalt-ocean"></span>
+                                    <span class="sr-only">Cobalt Ocean</span>
+                                </button>
+                                <button type="button" class="accent-swatch-btn" data-value="sunset-cobalt" role="radio"
+                                    aria-checked="false" aria-label="Sunset Cobalt" title="Sunset Cobalt">
+                                    <span class="accent-swatch-pill" data-swatch="sunset-cobalt"></span>
+                                    <span class="sr-only">Sunset Cobalt</span>
+                                </button>
+                            </div>
+                        </div>
+                        <div class="setting-group">
+                            <span class="setting-label" id="textScaleLabel">Text Size</span>
+                            <div class="tab-selector display-control-selector text-scale-selector"
+                                id="textScaleSelector" role="radiogroup" aria-labelledby="textScaleLabel">
+                                <button type="button" class="tab-btn" data-value="compact" role="radio"
+                                    aria-checked="false">Compact</button>
+                                <button type="button" class="tab-btn active" data-value="default" role="radio"
+                                    aria-checked="true">Default</button>
+                                <button type="button" class="tab-btn" data-value="large" role="radio"
+                                    aria-checked="false">Large</button>
+                            </div>
+                        </div>
+                        <div class="setting-group">
+                            <span class="setting-label" id="toneLabel">Comfort</span>
+                            <div class="tab-selector display-control-selector tone-selector" id="toneSelector"
+                                role="radiogroup" aria-labelledby="toneLabel">
+                                <button type="button" class="tab-btn active" data-value="balanced" role="radio"
+                                    aria-checked="true">Balanced</button>
+                                <button type="button" class="tab-btn" data-value="warm" role="radio"
+                                    aria-checked="false">Warm</button>
+                                <button type="button" class="tab-btn" data-value="contrast" role="radio"
+                                    aria-checked="false">Crisp</button>
+                            </div>
+                        </div>
+                    </div>
+                </div>
             </div>
         </div>
     </header>
@@ -127,18 +277,17 @@
         </section>
 
         <!-- Unified Workspace Card: Uploaded Items & Preview in One Container -->
-        <div class="glass-card list-card unified-workspace-card" id="imageListCard"
-            data-active-tab="files">
+        <div class="glass-card list-card unified-workspace-card" id="imageListCard" data-active-tab="files">
             <!-- Mobile-Only 50/50 Balanced Segmented View Toggle Switcher -->
             <div class="mobile-segmented-wrapper">
                 <div class="mobile-segmented-pill" role="tablist" aria-label="Workspace View">
-                    <button type="button" class="mobile-tab-btn active" id="tabBtnFiles"
-                        role="tab" aria-selected="true" aria-label="View Uploaded Items">
+                    <button type="button" class="mobile-tab-btn active" id="tabBtnFiles" role="tab" aria-selected="true"
+                        aria-label="View Uploaded Items">
                         <i data-lucide="layers" class="tab-icon"></i>
                         <span>Uploaded Items (<span id="fileCount">0</span>)</span>
                     </button>
-                    <button type="button" class="mobile-tab-btn" id="tabBtnPreview"
-                        role="tab" aria-selected="false" aria-label="View Preview">
+                    <button type="button" class="mobile-tab-btn" id="tabBtnPreview" role="tab" aria-selected="false"
+                        aria-label="View Preview">
                         <i data-lucide="eye" class="tab-icon"></i>
                         <span>Preview</span>
                     </button>
@@ -156,7 +305,8 @@
                     <div class="header-actions-group">
                         <div class="total-estimate-size-container" id="sizeIndicatorGroup">
                             <i data-lucide="hard-drive" class="total-size-icon"></i>
-                            <span class="badge size-value-badge" id="estimatedPdfSize" aria-live="polite" aria-atomic="true">
+                            <span class="badge size-value-badge" id="estimatedPdfSize" aria-live="polite"
+                                aria-atomic="true">
                                 <span class="size-label">Total Estimate Size:</span>
                                 <span class="size-number">0</span>
                                 <span class="size-unit">KB</span>
@@ -212,7 +362,8 @@
                             <button type="button" class="btn-circle" id="prevPreview" aria-label="Previous Page">
                                 <i data-lucide="chevron-left"></i>
                             </button>
-                            <span class="pagination-text" aria-live="polite">Page <strong id="currentPreviewPage">1</strong> of <strong
+                            <span class="pagination-text" aria-live="polite">Page <strong
+                                    id="currentPreviewPage">1</strong> of <strong
                                     id="totalPreviewPages">1</strong></span>
                             <button type="button" class="btn-circle" id="nextPreview" aria-label="Next Page">
                                 <i data-lucide="chevron-right"></i>
@@ -273,9 +424,12 @@
                 <div class="setting-group">
                     <span class="setting-label" id="marginLabel">Margins</span>
                     <div class="tab-selector margin-selector" role="radiogroup" aria-labelledby="marginLabel">
-                        <button type="button" class="tab-btn active" data-value="none" role="radio" aria-checked="true">None</button>
-                        <button type="button" class="tab-btn" data-value="thin" role="radio" aria-checked="false">Thin (0.5")</button>
-                        <button type="button" class="tab-btn" data-value="normal" role="radio" aria-checked="false">Normal (1")</button>
+                        <button type="button" class="tab-btn active" data-value="none" role="radio"
+                            aria-checked="true">None</button>
+                        <button type="button" class="tab-btn" data-value="thin" role="radio" aria-checked="false">Thin
+                            (0.5")</button>
+                        <button type="button" class="tab-btn" data-value="normal" role="radio"
+                            aria-checked="false">Normal (1")</button>
                     </div>
                 </div>
 
@@ -324,8 +478,8 @@
                         <input type="checkbox" id="enablePassword" class="custom-checkbox">
                     </div>
                     <div id="passwordInputContainer">
-                        <input type="password" id="pdfPassword" class="custom-input"
-                            placeholder="Enter PDF password..." aria-label="PDF encryption password">
+                        <input type="password" id="pdfPassword" class="custom-input" placeholder="Enter PDF password..."
+                            aria-label="PDF encryption password">
                     </div>
                 </div>
             </div>
@@ -379,9 +533,8 @@
 
                 <!-- 2nd: Save Images Group (Separate Images & Zip Images) -->
                 <div class="sticky-dropdown-wrapper" id="stickyImgDropdown">
-                    <button type="button" class="btn btn-primary sticky-action-btn"
-                        id="btnStickySaveImages" disabled aria-expanded="false" aria-haspopup="menu"
-                        aria-controls="stickyImgMenu">
+                    <button type="button" class="btn btn-primary sticky-action-btn" id="btnStickySaveImages" disabled
+                        aria-expanded="false" aria-haspopup="menu" aria-controls="stickyImgMenu">
                         <i data-lucide="image-down"></i>
                         <span class="btn-text-label">Save Images</span>
                         <i data-lucide="chevron-up" class="chevron-indicator"></i>
@@ -418,8 +571,8 @@
 
                 <!-- 3rd: Advanced Settings icon-only trigger -->
                 <button type="button" class="btn btn-primary sticky-action-btn sticky-settings-trigger"
-                    id="settingsHeader" title="Advanced Settings"
-                    aria-expanded="false" aria-controls="advancedSettingsPanel">
+                    id="settingsHeader" title="Advanced Settings" aria-expanded="false"
+                    aria-controls="advancedSettingsPanel">
                     <i data-lucide="sliders" class="settings-trigger-icon"></i>
                     <i data-lucide="chevron-up" class="toggle-chevron" id="settingsChevron"></i>
                 </button>
@@ -428,8 +581,8 @@
     </div>
 
     <!-- Edit Modal Popup -->
-    <div class="crop-modal-overlay" id="editModal" role="dialog" aria-modal="true"
-        aria-hidden="true" aria-labelledby="editModalTitle">
+    <div class="crop-modal-overlay" id="editModal" role="dialog" aria-modal="true" aria-hidden="true"
+        aria-labelledby="editModalTitle">
         <div class="glass-card edit-modal-card">
             <div class="card-header border-bottom edit-mobile-header">
                 <div class="header-title-group">
@@ -452,12 +605,12 @@
                             role="tab" aria-selected="true" aria-controls="tab-crop">
                             <i data-lucide="crop"></i><span class="edit-tab-label">Crop</span>
                         </button>
-                        <button type="button" class="edit-tab-btn" id="tabBtn-filters" data-tab="tab-filters"
-                            role="tab" aria-selected="false" aria-controls="tab-filters">
+                        <button type="button" class="edit-tab-btn" id="tabBtn-filters" data-tab="tab-filters" role="tab"
+                            aria-selected="false" aria-controls="tab-filters">
                             <i data-lucide="aperture"></i><span class="edit-tab-label">Filters</span>
                         </button>
-                        <button type="button" class="edit-tab-btn" id="tabBtn-layout" data-tab="tab-layout"
-                            role="tab" aria-selected="false" aria-controls="tab-layout">
+                        <button type="button" class="edit-tab-btn" id="tabBtn-layout" data-tab="tab-layout" role="tab"
+                            aria-selected="false" aria-controls="tab-layout">
                             <i data-lucide="layout"></i><span class="edit-tab-label">Layout</span>
                         </button>
                         <button type="button" class="edit-tab-btn btn-resizer" id="btnResizer" data-tab="tab-resizer"
@@ -490,16 +643,20 @@
                         <div class="setting-group mt-4">
                             <span class="setting-label" id="rotationFlipLabel">Rotation &amp; Flip</span>
                             <div class="crop-transform-grid" role="group" aria-labelledby="rotationFlipLabel">
-                                <button type="button" class="btn btn-secondary" id="btnRotateLeft" title="Rotate 90° Left" aria-label="Rotate 90 degrees left">
+                                <button type="button" class="btn btn-secondary" id="btnRotateLeft"
+                                    title="Rotate 90° Left" aria-label="Rotate 90 degrees left">
                                     <i data-lucide="rotate-ccw"></i><span class="rotation-label"> Left</span>
                                 </button>
-                                <button type="button" class="btn btn-secondary" id="btnRotateRight" title="Rotate 90° Right" aria-label="Rotate 90 degrees right">
+                                <button type="button" class="btn btn-secondary" id="btnRotateRight"
+                                    title="Rotate 90° Right" aria-label="Rotate 90 degrees right">
                                     <i data-lucide="rotate-cw"></i><span class="rotation-label"> Right</span>
                                 </button>
-                                <button type="button" class="btn btn-secondary" id="btnFlipH" title="Flip Horizontal" aria-pressed="false">
+                                <button type="button" class="btn btn-secondary" id="btnFlipH" title="Flip Horizontal"
+                                    aria-pressed="false">
                                     <i data-lucide="flip-horizontal"></i><span class="rotation-label"> Flip H</span>
                                 </button>
-                                <button type="button" class="btn btn-secondary" id="btnFlipV" title="Flip Vertical" aria-pressed="false">
+                                <button type="button" class="btn btn-secondary" id="btnFlipV" title="Flip Vertical"
+                                    aria-pressed="false">
                                     <i data-lucide="flip-vertical"></i><span class="rotation-label"> Flip V</span>
                                 </button>
                             </div>
@@ -511,10 +668,14 @@
                         <div class="filter-presets-group">
                             <span class="setting-label" id="quickPresetsLabel">Quick Presets</span>
                             <div class="filter-presets-grid" role="group" aria-labelledby="quickPresetsLabel">
-                                <button type="button" class="filter-preset-btn" data-preset="scan" aria-pressed="false">Scan B&amp;W</button>
-                                <button type="button" class="filter-preset-btn" data-preset="crisp" aria-pressed="false">Crisp</button>
-                                <button type="button" class="filter-preset-btn" data-preset="warm" aria-pressed="false">Warm</button>
-                                <button type="button" class="filter-preset-btn" data-preset="soft" aria-pressed="false">Soft</button>
+                                <button type="button" class="filter-preset-btn" data-preset="scan"
+                                    aria-pressed="false">Scan B&amp;W</button>
+                                <button type="button" class="filter-preset-btn" data-preset="crisp"
+                                    aria-pressed="false">Crisp</button>
+                                <button type="button" class="filter-preset-btn" data-preset="warm"
+                                    aria-pressed="false">Warm</button>
+                                <button type="button" class="filter-preset-btn" data-preset="soft"
+                                    aria-pressed="false">Soft</button>
                             </div>
                         </div>
                         <div class="setting-group">
@@ -593,7 +754,8 @@
                             <div class="resizer-inputs-grid">
                                 <div class="setting-group resizer-field">
                                     <label class="setting-label" for="resizeWidth">Width (px)</label>
-                                    <input type="number" id="resizeWidth" class="custom-input resizer-input" min="1" max="10000" step="1" placeholder="Width">
+                                    <input type="number" id="resizeWidth" class="custom-input resizer-input" min="1"
+                                        max="10000" step="1" placeholder="Width">
                                 </div>
                                 <button type="button" class="btn resizer-lock-btn" id="resizeLockAspect"
                                     title="Lock Aspect Ratio" aria-label="Lock Aspect Ratio" aria-pressed="false">
@@ -601,10 +763,12 @@
                                 </button>
                                 <div class="setting-group resizer-field">
                                     <label class="setting-label" for="resizeHeight">Height (px)</label>
-                                    <input type="number" id="resizeHeight" class="custom-input resizer-input" min="1" max="10000" step="1" placeholder="Height">
+                                    <input type="number" id="resizeHeight" class="custom-input resizer-input" min="1"
+                                        max="10000" step="1" placeholder="Height">
                                 </div>
                             </div>
-                            <div class="resizer-fit-tabs" id="resizeFitTabs" role="tablist" aria-label="Aspect Behavior">
+                            <div class="resizer-fit-tabs" id="resizeFitTabs" role="tablist"
+                                aria-label="Aspect Behavior">
                                 <button type="button" class="resizer-fit-btn active" data-fit="fit" id="btnResizeFit"
                                     role="tab" aria-selected="true"
                                     title="Crop edges to match custom dimensions without stretching">Fit (Crop)</button>
@@ -621,20 +785,28 @@
                                     <span class="badge" id="valResizePercent">100%</span>
                                 </div>
                                 <div class="resizer-percent-row">
-                                    <input type="range" id="resizePercentRange" min="10" max="200" step="1" value="100" class="custom-slider">
-                                    <input type="number" id="resizePercentInput" class="custom-input resizer-pct-input" min="1" max="500" step="1" value="100" aria-label="Scale Percentage">
+                                    <input type="range" id="resizePercentRange" min="10" max="200" step="1" value="100"
+                                        class="custom-slider">
+                                    <input type="number" id="resizePercentInput" class="custom-input resizer-pct-input"
+                                        min="1" max="500" step="1" value="100" aria-label="Scale Percentage">
                                 </div>
                             </div>
-                            <div class="filter-presets-grid resizer-pct-presets" role="group" aria-label="Scale Percentage Presets">
-                                <button type="button" class="filter-preset-btn resizer-pct-btn" data-pct="25" aria-pressed="false">25%</button>
-                                <button type="button" class="filter-preset-btn resizer-pct-btn" data-pct="50" aria-pressed="false">50%</button>
-                                <button type="button" class="filter-preset-btn resizer-pct-btn" data-pct="75" aria-pressed="false">75%</button>
-                                <button type="button" class="filter-preset-btn resizer-pct-btn active" data-pct="100" aria-pressed="true">100%</button>
+                            <div class="filter-presets-grid resizer-pct-presets" role="group"
+                                aria-label="Scale Percentage Presets">
+                                <button type="button" class="filter-preset-btn resizer-pct-btn" data-pct="25"
+                                    aria-pressed="false">25%</button>
+                                <button type="button" class="filter-preset-btn resizer-pct-btn" data-pct="50"
+                                    aria-pressed="false">50%</button>
+                                <button type="button" class="filter-preset-btn resizer-pct-btn" data-pct="75"
+                                    aria-pressed="false">75%</button>
+                                <button type="button" class="filter-preset-btn resizer-pct-btn active" data-pct="100"
+                                    aria-pressed="true">100%</button>
                             </div>
                         </div>
 
                         <div class="resizer-footer-row">
-                            <span class="badge resizer-output-badge" id="resizeOutputBadge" aria-live="polite">0 × 0 px</span>
+                            <span class="badge resizer-output-badge" id="resizeOutputBadge" aria-live="polite">0 × 0
+                                px</span>
                             <button type="button" class="btn btn-secondary resizer-reset-btn" id="btnResetResize">
                                 <i data-lucide="refresh-cw"></i> Reset
                             </button>
@@ -654,21 +826,31 @@
                     <div class="crop-workspace-container">
                         <div class="crop-workspace" id="cropWorkspace">
                             <img id="cropSourceImage" src="" alt="Source to Edit" draggable="false">
-                            <div class="crop-box" id="cropBox" tabindex="0" role="region" aria-label="Crop Selection Frame">
-                                <div class="crop-handle tl" tabindex="0" role="button" aria-label="Top left crop handle"></div>
-                                <div class="crop-handle tr" tabindex="0" role="button" aria-label="Top right crop handle"></div>
-                                <div class="crop-handle bl" tabindex="0" role="button" aria-label="Bottom left crop handle"></div>
-                                <div class="crop-handle br" id="cropResizeHandle" tabindex="0" role="button" aria-label="Bottom right crop handle"></div>
-                                <div class="crop-handle t" tabindex="0" role="button" aria-label="Top crop handle"></div>
-                                <div class="crop-handle b" tabindex="0" role="button" aria-label="Bottom crop handle"></div>
-                                <div class="crop-handle l" tabindex="0" role="button" aria-label="Left crop handle"></div>
-                                <div class="crop-handle r" tabindex="0" role="button" aria-label="Right crop handle"></div>
+                            <div class="crop-box" id="cropBox" tabindex="0" role="region"
+                                aria-label="Crop Selection Frame">
+                                <div class="crop-handle tl" tabindex="0" role="button"
+                                    aria-label="Top left crop handle"></div>
+                                <div class="crop-handle tr" tabindex="0" role="button"
+                                    aria-label="Top right crop handle"></div>
+                                <div class="crop-handle bl" tabindex="0" role="button"
+                                    aria-label="Bottom left crop handle"></div>
+                                <div class="crop-handle br" id="cropResizeHandle" tabindex="0" role="button"
+                                    aria-label="Bottom right crop handle"></div>
+                                <div class="crop-handle t" tabindex="0" role="button" aria-label="Top crop handle">
+                                </div>
+                                <div class="crop-handle b" tabindex="0" role="button" aria-label="Bottom crop handle">
+                                </div>
+                                <div class="crop-handle l" tabindex="0" role="button" aria-label="Left crop handle">
+                                </div>
+                                <div class="crop-handle r" tabindex="0" role="button" aria-label="Right crop handle">
+                                </div>
                                 <div class="crop-grid-line h1" aria-hidden="true"></div>
                                 <div class="crop-grid-line h2" aria-hidden="true"></div>
                                 <div class="crop-grid-line v1" aria-hidden="true"></div>
                                 <div class="crop-grid-line v2" aria-hidden="true"></div>
                             </div>
-                            <div class="resizer-fit-box" id="resizerFitOverlay" tabindex="0" role="region" aria-label="Resize cut area">
+                            <div class="resizer-fit-box" id="resizerFitOverlay" tabindex="0" role="region"
+                                aria-label="Resize cut area">
                                 <div class="crop-grid-line h1" aria-hidden="true"></div>
                                 <div class="crop-grid-line h2" aria-hidden="true"></div>
                                 <div class="crop-grid-line v1" aria-hidden="true"></div>
@@ -679,10 +861,14 @@
                                 <polygon id="perspectivePolygon" points="0,0 100,0 100,100 0,100" />
                             </svg>
                             <div id="perspectiveHandles">
-                                <div class="perspective-handle" id="ph-tl" tabindex="0" role="button" aria-label="Top left perspective corner"></div>
-                                <div class="perspective-handle" id="ph-tr" tabindex="0" role="button" aria-label="Top right perspective corner"></div>
-                                <div class="perspective-handle" id="ph-br" tabindex="0" role="button" aria-label="Bottom right perspective corner"></div>
-                                <div class="perspective-handle" id="ph-bl" tabindex="0" role="button" aria-label="Bottom left perspective corner"></div>
+                                <div class="perspective-handle" id="ph-tl" tabindex="0" role="button"
+                                    aria-label="Top left perspective corner"></div>
+                                <div class="perspective-handle" id="ph-tr" tabindex="0" role="button"
+                                    aria-label="Top right perspective corner"></div>
+                                <div class="perspective-handle" id="ph-br" tabindex="0" role="button"
+                                    aria-label="Bottom right perspective corner"></div>
+                                <div class="perspective-handle" id="ph-bl" tabindex="0" role="button"
+                                    aria-label="Bottom left perspective corner"></div>
                             </div>
                         </div>
                     </div>
@@ -704,13 +890,13 @@
     <canvas id="appCompressionCanvas"></canvas>
 
     <!-- App JavaScript -->
-    <script type="module" src="js/app.js?v=107"></script>
+    <script type="module" src="js/app.js?v=112"></script>
 
     <!-- PWA Service Worker Registration -->
     <script>
         if ('serviceWorker' in navigator) {
             window.addEventListener('load', () => {
-                navigator.serviceWorker.register('./sw.js', { updateViaCache: 'none' }).catch(() => {});
+                navigator.serviceWorker.register('./sw.js', { updateViaCache: 'none' }).catch(() => { });
             });
         }
     </script>

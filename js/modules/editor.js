@@ -2,7 +2,7 @@
    PicToPDF Edit Modal, Perspective Warp, Filters & Resizer Engine
    ========================================================================== */
 
-import { STATE, DOM } from './state.js?v=87';
+import { STATE, DOM } from './state.js?v=90';
 import {
     getOriginalBlob,
     setEditedBlob,
@@ -12,9 +12,10 @@ import {
     createMicroThumbnail,
     formatFileSize,
     showToast,
-    bindArrowKeyNav
-} from './mediaHelpers.js?v=96';
-import { clearQualityCacheForFile, recalculateEstimatedPDFSize } from './compression.js?v=96';
+    bindArrowKeyNav,
+    syncSliderFill
+} from './mediaHelpers.js?v=98';
+import { clearQualityCacheForFile, recalculateEstimatedPDFSize } from './compression.js?v=98';
 
 let _onUpdateUIState = () => { };
 let _lastFocusedBeforeEdit = null;
@@ -244,6 +245,10 @@ export function openEditInterface(index) {
     DOM.filterContrast.value = editState.filters.contrast;
     DOM.filterGrayscale.value = editState.filters.grayscale;
     DOM.filterSepia.value = editState.filters.sepia;
+    syncSliderFill(DOM.filterBrightness);
+    syncSliderFill(DOM.filterContrast);
+    syncSliderFill(DOM.filterGrayscale);
+    syncSliderFill(DOM.filterSepia);
 
     updateFilterBadges();
     syncFilterPresetButtons();
@@ -554,7 +559,10 @@ function syncResizerUI(fromBaseChange = false) {
     syncLockAspectButtonUI();
 
     const { targetW, targetH, pct } = getComputedResizeTarget(baseW, baseH);
-    if (DOM.resizePercentRange) DOM.resizePercentRange.value = Math.min(200, Math.max(10, pct));
+    if (DOM.resizePercentRange) {
+        DOM.resizePercentRange.value = Math.min(200, Math.max(10, pct));
+        syncSliderFill(DOM.resizePercentRange);
+    }
     if (DOM.resizePercentInput && (fromBaseChange || document.activeElement !== DOM.resizePercentInput)) {
         DOM.resizePercentInput.value = isPct ? r.percent : pct;
     }
@@ -922,6 +930,10 @@ export function initEditEvents({ updateUIState } = {}) {
         editState.filters.contrast = parseInt(DOM.filterContrast.value);
         editState.filters.grayscale = parseInt(DOM.filterGrayscale.value);
         editState.filters.sepia = parseInt(DOM.filterSepia.value);
+        syncSliderFill(DOM.filterBrightness);
+        syncSliderFill(DOM.filterContrast);
+        syncSliderFill(DOM.filterGrayscale);
+        syncSliderFill(DOM.filterSepia);
         updateFilterBadges();
         syncFilterPresetButtons();
 

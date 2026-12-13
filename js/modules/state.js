@@ -7,6 +7,9 @@ export const STATE = {
     files: [],            // List of uploaded image structures
     activePageIdx: 0,     // Selected page for the virtual preview canvas
     theme: 'dark',        // Application color theme (dark or light)
+    accent: 'classic',    // Color palette preset (classic default or 8 multi-color palettes)
+    textScale: 'default', // Typography scale preset (compact, default, large)
+    tone: 'balanced',     // Surface comfort tone (balanced, warm, contrast)
     compiling: false,     // Conversion status tracker
     compiledCache: null,  // Cached compiled document block
     settings: {
@@ -36,6 +39,9 @@ const qs = (sel) => (doc ? doc.querySelector(sel) : null);
 export const DOM = {
     body: doc ? doc.body : null,
     btnThemeToggle: byId('btnThemeToggle'),
+    btnHeaderMore: byId('btnHeaderMore'),
+    headerDisplayMenuWrapper: byId('headerDisplayMenuWrapper'),
+    headerDisplayMenu: byId('headerDisplayMenu'),
     dropZone: byId('dropZone'),
     globalDropOverlay: byId('globalDropOverlay'),
     fileInput: byId('fileInput'),
@@ -71,6 +77,10 @@ export const DOM = {
     watermarkText: byId('watermarkText'),
     outputFilename: byId('outputFilename'),
     globalQuality: byId('globalQuality'),
+    accentSelector: byId('accentSelector'),
+    paletteActiveName: byId('paletteActiveName'),
+    textScaleSelector: byId('textScaleSelector'),
+    toneSelector: byId('toneSelector'),
 
     // Bottom Sticky Action Bar Elements
     bottomStickyBar: byId('bottomStickyBar'),
