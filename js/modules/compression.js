@@ -2,7 +2,7 @@
    PicToPDF Client-Side Compression, Canvas Pool & Size Estimation Engine
    ========================================================================== */
 
-import { STATE, DOM, PAGE_PRESETS, MARGIN_SIZES } from './state.js?v=90';
+import { STATE, DOM, PAGE_PRESETS, MARGIN_SIZES } from './state.js?v=91';
 import {
     isMobileDevice,
     setCachedBitmap,
@@ -10,7 +10,7 @@ import {
     loadImageElementFromBlob,
     formatFileSize,
     delay
-} from './mediaHelpers.js?v=98';
+} from './mediaHelpers.js?v=99';
 
 export function updateSizeBadge(badge, label, bytes, options = {}) {
     if (!badge) return;

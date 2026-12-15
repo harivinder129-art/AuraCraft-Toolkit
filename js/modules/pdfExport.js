@@ -2,21 +2,21 @@
    PicToPDF Sticky Export Bar, PDF Compilation & Image Download Engine
    ========================================================================== */
 
-import { STATE, DOM } from './state.js?v=90';
+import { STATE, DOM } from './state.js?v=91';
 import {
     isMobileDevice,
     getCurrentBlob,
     getCustomBaseFilename,
     showToast,
     delay
-} from './mediaHelpers.js?v=98';
+} from './mediaHelpers.js?v=99';
 import {
     qualityRatioCache,
     getQualityCacheBucketKey,
     processQualityRatio,
     getPageDimensionsAndImageBounds,
     getFileSizeFingerprint
-} from './compression.js?v=98';
+} from './compression.js?v=99';
 
 const { jsPDF } = window.jspdf;
 

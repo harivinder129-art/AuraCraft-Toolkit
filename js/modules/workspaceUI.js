@@ -2,7 +2,7 @@
    PicToPDF Workspace Grid, Virtual Layout Preview, Undo Stash & Delegated Card Actions
    ========================================================================== */
 
-import { STATE, DOM, PAGE_PRESETS, MARGIN_SIZES } from './state.js?v=90';
+import { STATE, DOM, PAGE_PRESETS, MARGIN_SIZES } from './state.js?v=91';
 import { blobVault } from './blobVault.js?v=90';
 import {
     hasFiles,
@@ -10,9 +10,8 @@ import {
     closeAllCachedBitmaps,
     getCurrentBlob,
     showToast,
-    formatFileSize,
-    syncSliderFill
-} from './mediaHelpers.js?v=98';
+    formatFileSize
+} from './mediaHelpers.js?v=99';
 import {
     updateSizeBadge,
     clearQualityCacheForFile,
@@ -21,9 +20,9 @@ import {
     getFileSizeFingerprint,
     debouncedRecalculate,
     recalculateEstimatedPDFSize
-} from './compression.js?v=98';
-import { terminateAllHeicWorkers } from './heic.js?v=98';
-import { closeAllStickyDropdowns } from './pdfExport.js?v=98';
+} from './compression.js?v=99';
+import { terminateAllHeicWorkers } from './heic.js?v=99';
+import { closeAllStickyDropdowns } from './pdfExport.js?v=99';
 
 let _listDelegationInitialized = false;
 let _scrollbarRafId = 0;
@@ -272,7 +271,6 @@ export function initWorkspaceListDelegation(handlers = {}) {
         const ctx = getCardContext(slider);
         if (!ctx) return;
         const val = parseInt(slider.value, 10);
-        syncSliderFill(slider);
         ctx.fileObj.quality = val;
         const badge = ctx.itemNode.querySelector('.inline-quality-badge');
         if (badge) badge.textContent = val === 100 ? 'Original' : `${val}%`;
@@ -870,7 +868,6 @@ function syncImageCardElement(item, fileObj, index, totalCount) {
         slider.setAttribute('data-index', String(index));
         slider.setAttribute('aria-label', `Compression quality for ${fileObj.name}`);
         if (Number(slider.value) !== currentQuality) slider.value = currentQuality;
-        syncSliderFill(slider);
     }
     const qBadge = item.querySelector('.inline-quality-badge');
     if (qBadge) {

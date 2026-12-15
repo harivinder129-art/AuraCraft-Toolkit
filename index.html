@@ -19,7 +19,7 @@
     <script src="lib/jszip.min.js"></script>
     <!-- PWA & Mobile Meta Tags -->
     <link rel="manifest" href="manifest.json">
-    <meta name="theme-color" content="#000000">
+    <meta name="theme-color" content="#2b2b2b">
     <meta name="mobile-web-app-capable" content="yes">
     <meta name="apple-mobile-web-app-capable" content="yes">
     <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
@@ -31,86 +31,11 @@
     <link rel="icon" type="image/png" sizes="192x192" href="assets/icons/icon-192.png">
 
     <!-- Stylesheets -->
-    <link rel="stylesheet" href="css/styles.css?v=140">
+    <link rel="stylesheet" href="css/styles.css?v=142">
 
 </head>
 
-<body class="dark-theme">
-    <script>
-        // Immediate theme, accent, text-scale, and tone initialization to prevent flash
-        (function () {
-            const params = new URLSearchParams(window.location.search);
-            const paramTheme = params.get('theme');
-            const paramAccent = params.get('accent');
-            const paramScale = params.get('scale');
-            const paramTone = params.get('tone');
-            let stored = null, storedAccent = null, storedScale = null, storedTone = null;
-            try {
-                stored = localStorage.getItem('pictopdf_theme');
-                storedAccent = localStorage.getItem('pictopdf_accent');
-                storedScale = localStorage.getItem('pictopdf_text_scale');
-                storedTone = localStorage.getItem('pictopdf_tone');
-            } catch (_) { }
-
-            const validAccents = [
-                'classic',
-                'amber-forest', 'sand-sage', 'ochre-gold', 'sky-amber',
-                'glacier-teal', 'slate-mist', 'cobalt-ocean', 'sunset-cobalt'
-            ];
-            const legacyAliases = {
-                cobalt: 'cobalt-ocean',
-                teal: 'glacier-teal',
-                indigo: 'cobalt-ocean',
-                graphite: 'slate-mist'
-            };
-            const normalizeAccent = (val) => validAccents.includes(val) ? val : (legacyAliases[val] || null);
-            const accent = normalizeAccent(paramAccent) || normalizeAccent(storedAccent) || 'classic';
-            const scale = ['compact', 'default', 'large'].includes(paramScale)
-                ? paramScale
-                : ['compact', 'default', 'large'].includes(storedScale) ? storedScale : 'default';
-            const tone = ['balanced', 'warm', 'contrast'].includes(paramTone)
-                ? paramTone
-                : ['balanced', 'warm', 'contrast'].includes(storedTone) ? storedTone : 'balanced';
-
-            document.documentElement.setAttribute('data-text-scale', scale);
-            document.body.setAttribute('data-accent', accent);
-            document.body.setAttribute('data-text-scale', scale);
-            document.body.setAttribute('data-tone', tone);
-
-            const useDark = (paramTheme === 'dark' || paramTheme === 'light')
-                ? paramTheme === 'dark'
-                : (stored === 'dark' || stored === 'light')
-                    ? stored === 'dark'
-                    : window.matchMedia('(prefers-color-scheme: dark)').matches;
-            const paletteMetaColors = {
-                classic: { dark: '#000000', light: '#f1f2f6' },
-                'amber-forest': { dark: '#111d19', light: '#f8efe9' },
-                'sand-sage': { dark: '#151c1c', light: '#f8efe9' },
-                'ochre-gold': { dark: '#1b1b16', light: '#f8efe5' },
-                'sky-amber': { dark: '#1a1b18', light: '#f0f3d6' },
-                'glacier-teal': { dark: '#141c17', light: '#ebf2fb' },
-                'slate-mist': { dark: '#161c1b', light: '#edf1f8' },
-                'cobalt-ocean': { dark: '#101c23', light: '#edf0fb' },
-                'sunset-cobalt': { dark: '#131c22', light: '#f8eef6' }
-            };
-            const toneMetaColors = {
-                warm: { dark: '#171411', light: '#f2ede3' },
-                contrast: { dark: '#06080c', light: '#edf1f7' }
-            };
-            const meta = document.querySelector('meta[name="theme-color"]');
-            if (!useDark) {
-                document.body.classList.remove('dark-theme');
-                document.body.classList.add('light-theme');
-            }
-            if (meta) {
-                const mode = useDark ? 'dark' : 'light';
-                const resolvedMeta = (tone !== 'balanced' && toneMetaColors[tone])
-                    ? toneMetaColors[tone][mode]
-                    : (paletteMetaColors[accent] || paletteMetaColors.classic)[mode];
-                meta.setAttribute('content', resolvedMeta || '#000000');
-            }
-        })();
-    </script>
+<body>
 
     <!-- Full-Screen Drop Anywhere Overlay -->
     <div class="global-drop-overlay" id="globalDropOverlay">
@@ -139,10 +64,6 @@
             <div class="header-actions" id="dropZone">
                 <input type="file" id="fileInput" multiple accept="image/*,.heic,.heif,.pdf,application/pdf"
                     class="file-hidden">
-                <button type="button" class="btn btn-primary btn-icon-only" id="btnThemeToggle"
-                    title="Switch Light / Night Theme" aria-label="Switch Light or Night Theme">
-                    <i data-lucide="sun"></i>
-                </button>
                 <button type="button" class="btn btn-primary" id="btnBrowse">
                     <i data-lucide="image"></i> ADD Files
                 </button>
@@ -150,100 +71,6 @@
                     title="Paste Image or PDF from Clipboard (Ctrl+V)">
                     <i data-lucide="clipboard"></i> Paste
                 </button>
-                <div class="header-menu-wrapper" id="headerDisplayMenuWrapper">
-                    <button type="button" class="btn btn-primary btn-icon-only header-more-btn" id="btnHeaderMore"
-                        title="Display &amp; Comfort" aria-label="Display and Comfort Settings" aria-expanded="false"
-                        aria-haspopup="dialog" aria-controls="headerDisplayMenu">
-                        <i data-lucide="more-vertical"></i>
-                    </button>
-                    <div class="glass-card header-menu-card" id="headerDisplayMenu" role="dialog"
-                        aria-label="Display and Comfort" aria-hidden="true">
-                        <div class="header-menu-heading">
-                            <i data-lucide="eye"></i>
-                            <span>Display &amp; Comfort</span>
-                        </div>
-                        <div class="setting-group setting-group-stacked">
-                            <div class="setting-label-between">
-                                <span class="setting-label" id="accentLabel">Color Palette</span>
-                                <span class="palette-active-name" id="paletteActiveName">Classic</span>
-                            </div>
-                            <div class="accent-swatch-group" id="accentSelector" role="radiogroup"
-                                aria-labelledby="accentLabel">
-                                <button type="button" class="accent-swatch-btn accent-classic-btn active"
-                                    data-value="classic" role="radio" aria-checked="true" aria-label="Classic Default"
-                                    title="Classic Default">
-                                    <span class="accent-swatch-dot" data-swatch="classic"></span>
-                                    <span class="accent-classic-title">Classic</span>
-                                    <span class="accent-default-tag">Default</span>
-                                </button>
-                                <button type="button" class="accent-swatch-btn" data-value="amber-forest" role="radio"
-                                    aria-checked="false" aria-label="Amber Forest" title="Amber Forest">
-                                    <span class="accent-swatch-pill" data-swatch="amber-forest"></span>
-                                    <span class="sr-only">Amber Forest</span>
-                                </button>
-                                <button type="button" class="accent-swatch-btn" data-value="sand-sage" role="radio"
-                                    aria-checked="false" aria-label="Sand Sage" title="Sand Sage">
-                                    <span class="accent-swatch-pill" data-swatch="sand-sage"></span>
-                                    <span class="sr-only">Sand Sage</span>
-                                </button>
-                                <button type="button" class="accent-swatch-btn" data-value="ochre-gold" role="radio"
-                                    aria-checked="false" aria-label="Ochre Gold" title="Ochre Gold">
-                                    <span class="accent-swatch-pill" data-swatch="ochre-gold"></span>
-                                    <span class="sr-only">Ochre Gold</span>
-                                </button>
-                                <button type="button" class="accent-swatch-btn" data-value="sky-amber" role="radio"
-                                    aria-checked="false" aria-label="Sky Amber" title="Sky Amber">
-                                    <span class="accent-swatch-pill" data-swatch="sky-amber"></span>
-                                    <span class="sr-only">Sky Amber</span>
-                                </button>
-                                <button type="button" class="accent-swatch-btn" data-value="glacier-teal" role="radio"
-                                    aria-checked="false" aria-label="Glacier Teal" title="Glacier Teal">
-                                    <span class="accent-swatch-pill" data-swatch="glacier-teal"></span>
-                                    <span class="sr-only">Glacier Teal</span>
-                                </button>
-                                <button type="button" class="accent-swatch-btn" data-value="slate-mist" role="radio"
-                                    aria-checked="false" aria-label="Slate Mist" title="Slate Mist">
-                                    <span class="accent-swatch-pill" data-swatch="slate-mist"></span>
-                                    <span class="sr-only">Slate Mist</span>
-                                </button>
-                                <button type="button" class="accent-swatch-btn" data-value="cobalt-ocean" role="radio"
-                                    aria-checked="false" aria-label="Cobalt Ocean" title="Cobalt Ocean">
-                                    <span class="accent-swatch-pill" data-swatch="cobalt-ocean"></span>
-                                    <span class="sr-only">Cobalt Ocean</span>
-                                </button>
-                                <button type="button" class="accent-swatch-btn" data-value="sunset-cobalt" role="radio"
-                                    aria-checked="false" aria-label="Sunset Cobalt" title="Sunset Cobalt">
-                                    <span class="accent-swatch-pill" data-swatch="sunset-cobalt"></span>
-                                    <span class="sr-only">Sunset Cobalt</span>
-                                </button>
-                            </div>
-                        </div>
-                        <div class="setting-group">
-                            <span class="setting-label" id="textScaleLabel">Text Size</span>
-                            <div class="tab-selector display-control-selector text-scale-selector"
-                                id="textScaleSelector" role="radiogroup" aria-labelledby="textScaleLabel">
-                                <button type="button" class="tab-btn" data-value="compact" role="radio"
-                                    aria-checked="false">Compact</button>
-                                <button type="button" class="tab-btn active" data-value="default" role="radio"
-                                    aria-checked="true">Default</button>
-                                <button type="button" class="tab-btn" data-value="large" role="radio"
-                                    aria-checked="false">Large</button>
-                            </div>
-                        </div>
-                        <div class="setting-group">
-                            <span class="setting-label" id="toneLabel">Comfort</span>
-                            <div class="tab-selector display-control-selector tone-selector" id="toneSelector"
-                                role="radiogroup" aria-labelledby="toneLabel">
-                                <button type="button" class="tab-btn active" data-value="balanced" role="radio"
-                                    aria-checked="true">Balanced</button>
-                                <button type="button" class="tab-btn" data-value="warm" role="radio"
-                                    aria-checked="false">Warm</button>
-                                <button type="button" class="tab-btn" data-value="contrast" role="radio"
-                                    aria-checked="false">Crisp</button>
-                            </div>
-                        </div>
-                    </div>
-                </div>
             </div>
         </div>
     </header>
@@ -890,7 +717,7 @@
     <canvas id="appCompressionCanvas"></canvas>
 
     <!-- App JavaScript -->
-    <script type="module" src="js/app.js?v=112"></script>
+    <script type="module" src="js/app.js?v=113"></script>
 
     <!-- PWA Service Worker Registration -->
     <script>

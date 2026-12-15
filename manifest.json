@@ -7,8 +7,8 @@
   "scope": "./",
   "display": "standalone",
   "display_override": ["standalone", "minimal-ui"],
-  "background_color": "#000000",
-  "theme_color": "#000000",
+  "background_color": "#2b2b2b",
+  "theme_color": "#2b2b2b",
   "orientation": "any",
   "prefer_related_applications": false,
   "categories": ["productivity", "utilities", "photo"],
@@ -36,34 +36,6 @@
       "sizes": "any",
       "type": "image/svg+xml",
       "purpose": "any"
-    }
-  ],
-  "shortcuts": [
-    {
-      "name": "Dark Studio",
-      "short_name": "Dark",
-      "description": "Open PicToPDF in Dark Theme",
-      "url": "./index.html?theme=dark",
-      "icons": [
-        {
-          "src": "assets/icons/icon-192.png",
-          "sizes": "192x192",
-          "type": "image/png"
-        }
-      ]
-    },
-    {
-      "name": "Light Studio",
-      "short_name": "Light",
-      "description": "Open PicToPDF in Light Theme",
-      "url": "./index.html?theme=light",
-      "icons": [
-        {
-          "src": "assets/icons/icon-192.png",
-          "sizes": "192x192",
-          "type": "image/png"
-        }
-      ]
     }
   ],
   "file_handlers": [

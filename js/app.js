@@ -2,11 +2,10 @@
    PicToPDF Application Script (Modular Architecture Entry Point)
    ========================================================================== */
 
-import { STATE, DOM } from './modules/state.js?v=90';
-import { initTheme, toggleTheme, setAccentPalette, setTextScale, setVisualTone } from './modules/theme.js?v=91';
+import { STATE, DOM } from './modules/state.js?v=91';
 import { blobVault } from './modules/blobVault.js?v=90';
-import { hasFiles, bindArrowKeyNav, initGlobalRangeTouchGuard, prewarmFileBitmap, showToast } from './modules/mediaHelpers.js?v=98';
-import { debouncedRecalculate } from './modules/compression.js?v=98';
+import { hasFiles, bindArrowKeyNav, initGlobalRangeTouchGuard, prewarmFileBitmap, showToast } from './modules/mediaHelpers.js?v=99';
+import { debouncedRecalculate } from './modules/compression.js?v=99';
 import {
     setPdfExportCallbacks,
     initStickyMenuAccessibility,
@@ -18,14 +17,14 @@ import {
     saveZipImages,
     downloadSingleImage,
     downloadSinglePDF
-} from './modules/pdfExport.js?v=98';
+} from './modules/pdfExport.js?v=99';
 import {
     isEditModalOpen,
     initEditEvents,
     openEditInterface,
     resetEdits,
     cleanupEditResources
-} from './modules/editor.js?v=101';
+} from './modules/editor.js?v=102';
 import {
     setMobileActiveTab,
     initWorkspaceListDelegation,
@@ -36,36 +35,21 @@ import {
     renderVirtualLayoutPreview,
     navigatePreview,
     cleanupWorkspaceMemoryOnExit
-} from './modules/workspaceUI.js?v=107';
+} from './modules/workspaceUI.js?v=108';
 import {
     handleFileSelection,
     handlePasteEvent,
     handlePasteButtonClick,
     applyBatchQuality,
     processFiles
-} from './modules/intake.js?v=106';
+} from './modules/intake.js?v=107';
 
 if (typeof pdfjsLib !== 'undefined') {
     pdfjsLib.GlobalWorkerOptions.workerSrc = 'lib/pdf.worker.min.js';
 }
 
-function setHeaderDisplayMenuOpen(isOpen) {
-    const open = Boolean(isOpen);
-    if (DOM.headerDisplayMenuWrapper) {
-        DOM.headerDisplayMenuWrapper.classList.toggle('is-open', open);
-    }
-    if (DOM.headerDisplayMenu) {
-        DOM.headerDisplayMenu.setAttribute('aria-hidden', open ? 'false' : 'true');
-    }
-    if (DOM.btnHeaderMore) {
-        DOM.btnHeaderMore.classList.toggle('active', open);
-        DOM.btnHeaderMore.setAttribute('aria-expanded', open ? 'true' : 'false');
-    }
-}
-
 function setAdvancedSettingsOpen(isOpen) {
     const open = Boolean(isOpen);
-    if (open) setHeaderDisplayMenuOpen(false);
     if (DOM.settingsCard) {
         DOM.settingsCard.classList.toggle('collapsed', !open);
         DOM.settingsCard.setAttribute('aria-hidden', open ? 'false' : 'true');
@@ -108,7 +92,6 @@ function syncSettingsUI() {
     if (DOM.globalQuality) DOM.globalQuality.value = STATE.settings.batchQuality || '100';
 
     document.querySelectorAll('.tab-selector').forEach(group => {
-        if (group.classList.contains('display-control-selector')) return;
         const targetVal = group.classList.contains('margin-selector')
             ? STATE.settings.margin
             : STATE.settings.orientation;
@@ -224,7 +207,6 @@ document.addEventListener('DOMContentLoaded', () => {
     blobVault.requestPersistentStorage({ onlyStandalone: true }).catch(() => { });
     initOfflineLifecycle();
     initLaunchQueueHandler();
-    initTheme();
     loadPreferences();
     setPdfExportCallbacks({ updateUIState, setAdvancedSettingsOpen });
     initEditEvents({ updateUIState });
@@ -262,7 +244,6 @@ function initEventListeners() {
         DOM.settingsHeader.addEventListener('click', (e) => {
             e.stopPropagation();
             closeAllStickyDropdowns();
-            setHeaderDisplayMenuOpen(false);
             setAdvancedSettingsOpen(DOM.settingsCard.classList.contains('collapsed'));
         });
 
@@ -274,34 +255,6 @@ function initEventListeners() {
     }
 
     DOM.fileInput.addEventListener('change', handleFileSelection);
-
-    if (DOM.btnThemeToggle) {
-        DOM.btnThemeToggle.addEventListener('click', (e) => {
-            e.preventDefault();
-            e.stopPropagation();
-            toggleTheme();
-        });
-    }
-
-    if (DOM.btnHeaderMore && DOM.headerDisplayMenuWrapper) {
-        DOM.btnHeaderMore.addEventListener('click', (e) => {
-            e.preventDefault();
-            e.stopPropagation();
-            closeAllStickyDropdowns();
-            setAdvancedSettingsOpen(false);
-            const willOpen = !DOM.headerDisplayMenuWrapper.classList.contains('is-open');
-            setHeaderDisplayMenuOpen(willOpen);
-        });
-
-        document.addEventListener('click', (e) => {
-            if (
-                DOM.headerDisplayMenuWrapper.classList.contains('is-open') &&
-                !DOM.headerDisplayMenuWrapper.contains(e.target)
-            ) {
-                setHeaderDisplayMenuOpen(false);
-            }
-        });
-    }
 
     if (DOM.btnBrowse) {
         DOM.btnBrowse.addEventListener('click', (e) => {
@@ -520,7 +473,6 @@ function initEventListeners() {
         DOM.btnStickyExportPdf.addEventListener('click', (e) => {
             e.stopPropagation();
             if (STATE.files.length === 0 || STATE.compiling) return;
-            setHeaderDisplayMenuOpen(false);
             toggleStickyDropdown(DOM.stickyPdfDropdown);
         });
     }
@@ -529,7 +481,6 @@ function initEventListeners() {
         DOM.btnStickySaveImages.addEventListener('click', (e) => {
             e.stopPropagation();
             if (STATE.files.length === 0 || STATE.compiling) return;
-            setHeaderDisplayMenuOpen(false);
             toggleStickyDropdown(DOM.stickyImgDropdown);
         });
     }
@@ -573,11 +524,6 @@ function initEventListeners() {
     document.addEventListener('keydown', (e) => {
         if (e.key === 'Escape') {
             closeAllStickyDropdowns();
-            if (DOM.headerDisplayMenuWrapper && DOM.headerDisplayMenuWrapper.classList.contains('is-open')) {
-                const restoreBtnFocus = DOM.headerDisplayMenu && DOM.headerDisplayMenu.contains(document.activeElement);
-                setHeaderDisplayMenuOpen(false);
-                if (restoreBtnFocus && DOM.btnHeaderMore) DOM.btnHeaderMore.focus();
-            }
             if (DOM.settingsCard && !DOM.settingsCard.classList.contains('collapsed')) {
                 setAdvancedSettingsOpen(false);
             }
@@ -613,7 +559,6 @@ function initEventListeners() {
 function setupTabSelectors() {
     const tabGroups = document.querySelectorAll('.tab-selector');
     tabGroups.forEach(group => {
-        if (group.classList.contains('display-control-selector')) return;
         const buttons = group.querySelectorAll('.tab-btn');
         buttons.forEach(btn => {
             btn.addEventListener('click', () => {
@@ -637,32 +582,5 @@ function setupTabSelectors() {
         });
         bindArrowKeyNav(group, '.tab-btn', { activateOnMove: true });
     });
-
-    if (DOM.accentSelector) {
-        DOM.accentSelector.querySelectorAll('.accent-swatch-btn').forEach(btn => {
-            btn.addEventListener('click', () => {
-                setAccentPalette(btn.getAttribute('data-value'));
-            });
-        });
-        bindArrowKeyNav(DOM.accentSelector, '.accent-swatch-btn', { activateOnMove: true });
-    }
-
-    if (DOM.textScaleSelector) {
-        DOM.textScaleSelector.querySelectorAll('.tab-btn').forEach(btn => {
-            btn.addEventListener('click', () => {
-                setTextScale(btn.getAttribute('data-value'));
-            });
-        });
-        bindArrowKeyNav(DOM.textScaleSelector, '.tab-btn', { activateOnMove: true });
-    }
-
-    if (DOM.toneSelector) {
-        DOM.toneSelector.querySelectorAll('.tab-btn').forEach(btn => {
-            btn.addEventListener('click', () => {
-                setVisualTone(btn.getAttribute('data-value'));
-            });
-        });
-        bindArrowKeyNav(DOM.toneSelector, '.tab-btn', { activateOnMove: true });
-    }
 }
 

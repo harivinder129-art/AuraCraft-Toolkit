@@ -2,7 +2,7 @@
    PicToPDF File Upload, PDF Rasterization, Clipboard Paste & Batch Quality
    ========================================================================== */
 
-import { STATE, DOM } from './state.js?v=90';
+import { STATE, DOM } from './state.js?v=91';
 import { blobVault } from './blobVault.js?v=90';
 import {
     isMobileDevice,
@@ -10,22 +10,21 @@ import {
     showToast,
     getFastImageDimensions,
     createMicroThumbnail,
-    formatFileSize,
-    syncSliderFill
-} from './mediaHelpers.js?v=98';
+    formatFileSize
+} from './mediaHelpers.js?v=99';
 import {
     getTrueHardwarePowerForHeic,
     prewarmHeicWorker,
     transcodeHeicIfNeeded
-} from './heic.js?v=98';
+} from './heic.js?v=99';
 import {
     updateSizeBadge,
     processQualityRatio,
     getFileSizeFingerprint,
     debouncedRecalculate
-} from './compression.js?v=98';
-import { updateStickyProgress } from './pdfExport.js?v=98';
-import { updateUIState } from './workspaceUI.js?v=107';
+} from './compression.js?v=99';
+import { updateStickyProgress } from './pdfExport.js?v=99';
+import { updateUIState } from './workspaceUI.js?v=108';
 
 /* ==========================================================================
    File Reading & Loading State Mechanics
@@ -208,7 +207,6 @@ export function applyBatchQuality(qualityVal) {
 
     DOM.imageListContainer.querySelectorAll('.inline-quality-slider').forEach(slider => {
         slider.value = q;
-        syncSliderFill(slider);
     });
     DOM.imageListContainer.querySelectorAll('.inline-quality-badge').forEach(badge => {
         badge.textContent = q === 100 ? 'Original' : `${q}%`;

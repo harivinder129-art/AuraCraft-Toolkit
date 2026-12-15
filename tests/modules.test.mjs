@@ -4,7 +4,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import vm from 'node:vm';
 
-import { STATE, PAGE_PRESETS, MARGIN_SIZES } from '../js/modules/state.js?v=90';
+import { STATE, PAGE_PRESETS, MARGIN_SIZES } from '../js/modules/state.js?v=91';
 import { BlobVaultStore } from '../js/modules/blobVault.js?v=90';
 import {
     formatFileSize,
@@ -12,9 +12,8 @@ import {
     hasFiles,
     getFastImageDimensions,
     prewarmFileBitmap,
-    syncSliderFill,
     initGlobalRangeTouchGuard
-} from '../js/modules/mediaHelpers.js?v=98';
+} from '../js/modules/mediaHelpers.js?v=99';
 import {
     getPageDimensionsAndImageBounds,
     getQualityCacheBucketKey,
@@ -23,8 +22,7 @@ import {
     clearAllCompressionCaches,
     getFileSizeFingerprint,
     qualityRatioCache
-} from '../js/modules/compression.js?v=98';
-import { setAccentPalette, setTextScale, setVisualTone } from '../js/modules/theme.js?v=91';
+} from '../js/modules/compression.js?v=99';
 
 test('PAGE_PRESETS and MARGIN_SIZES expose expected point geometry', () => {
     assert.deepEqual(PAGE_PRESETS.a4, { name: 'A4', width: 595.28, height: 841.89 });
@@ -508,53 +506,5 @@ test('BlobVaultStore reconnects automatically after idle InvalidStateError and p
     } finally {
         if (prevCreateBitmap === undefined) delete globalThis.createImageBitmap;
         else globalThis.createImageBitmap = prevCreateBitmap;
-    }
-});
-
-test('syncSliderFill computes clamped --slider-pct and appearance setters update STATE safely', () => {
-    const props = {};
-    const mockSlider = {
-        min: '10',
-        max: '100',
-        value: '55',
-        style: { setProperty: (k, v) => { props[k] = v; } }
-    };
-    syncSliderFill(mockSlider);
-    assert.equal(props['--slider-pct'], '50.0%');
-
-    mockSlider.value = '250';
-    syncSliderFill(mockSlider);
-    assert.equal(props['--slider-pct'], '100.0%');
-    syncSliderFill({ min: '0', max: '100', value: '50' }); // Missing style.setProperty no-op
-
-    const prevAccent = STATE.accent;
-    const prevScale = STATE.textScale;
-    const prevTone = STATE.tone;
-    try {
-        assert.equal(STATE.accent, 'classic');
-        setAccentPalette('amber-forest');
-        assert.equal(STATE.accent, 'amber-forest');
-        setAccentPalette('cobalt');
-        assert.equal(STATE.accent, 'cobalt-ocean');
-        setAccentPalette('classic');
-        assert.equal(STATE.accent, 'classic');
-        setAccentPalette('sunset-cobalt');
-        setTextScale('large');
-        setVisualTone('warm');
-        assert.equal(STATE.accent, 'sunset-cobalt');
-        assert.equal(STATE.textScale, 'large');
-        assert.equal(STATE.tone, 'warm');
-
-        // Reject invalid values
-        setAccentPalette('neon');
-        setTextScale('huge');
-        setVisualTone('glare');
-        assert.equal(STATE.accent, 'sunset-cobalt');
-        assert.equal(STATE.textScale, 'large');
-        assert.equal(STATE.tone, 'warm');
-    } finally {
-        STATE.accent = prevAccent;
-        STATE.textScale = prevScale;
-        STATE.tone = prevTone;
     }
 });
