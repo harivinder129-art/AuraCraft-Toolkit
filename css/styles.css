@@ -108,6 +108,7 @@
     --bg-primary: #2b2b2b;
     --bg-secondary: #454545;
     --bg-card: #454545;
+    --bg-well: #242424;
     --bg-surface-elevated: rgba(69, 69, 69, 0.96);
     --bg-popover-elevated: rgba(74, 74, 74, 0.98);
     --bg-header: rgba(43, 43, 43, 0.90);
@@ -198,6 +199,58 @@
     --focus-ring: 0 0 0 3px rgba(10, 132, 255, 0.36);
     --modal-backdrop: rgba(18, 18, 18, 0.78);
     --drop-backdrop: rgba(24, 24, 24, 0.88);
+}
+
+@media (prefers-color-scheme: light) {
+    :root {
+        color-scheme: light;
+        --bg-primary: #f5f5f7;
+        --bg-secondary: #ffffff;
+        --bg-card: #ffffff;
+        --bg-well: #ebedf0;
+        --bg-surface-elevated: rgba(255, 255, 255, 0.92);
+        --bg-popover-elevated: rgba(255, 255, 255, 0.96);
+        --bg-header: rgba(245, 245, 247, 0.90);
+        --bg-footer: rgba(245, 245, 247, 0.86);
+
+        --bg-item: #ffffff;
+        --bg-item-hover: #f9fafb;
+        --bg-item-active: #e6f0ff;
+
+        --bg-control: #eef0f4;
+        --bg-control-hover: #e2e5eb;
+        --bg-control-muted: #e9ecf1;
+        --bg-control-muted-hover: #dfe3ea;
+        --bg-badge: rgba(0, 0, 0, 0.06);
+        --bg-disabled: rgba(0, 0, 0, 0.06);
+
+        --border-color: rgba(0, 0, 0, 0.12);
+        --border-subtle: rgba(0, 0, 0, 0.06);
+        --border-strong: rgba(0, 0, 0, 0.24);
+
+        --accent-text: #0066cc;
+        --danger-text: #c92a2a;
+        --success-text: #1b7a36;
+
+        --text-primary: #1d1d1f;
+        --text-secondary: #48484d;
+        --text-muted: #6e6e73;
+        --text-control-hover: #000000;
+
+        --slider-track-bg: rgba(0, 0, 0, 0.22);
+        --slider-thumb-bg: #ffffff;
+        --slider-thumb-bg-hover: #f0f0f3;
+        --slider-thumb-border: 1.5px solid rgba(0, 0, 0, 0.35);
+
+        --btn-primary-bg: #1d1d1f;
+        --btn-primary-bg-hover: #333336;
+        --btn-primary-bg-active: #48484d;
+        --btn-primary-kbd-bg: rgba(255, 255, 255, 0.18);
+        --btn-primary-kbd-color: #ffffff;
+
+        --modal-backdrop: rgba(0, 0, 0, 0.45);
+        --drop-backdrop: rgba(245, 245, 247, 0.88);
+    }
 }
 
 /* Reset and Global Styles */
@@ -742,7 +795,7 @@ body.has-workspace .unified-workspace-card {
     position: relative;
     height: 100%;
     min-height: 0;
-    background-color: #242424;
+    background-color: var(--bg-well);
     border-radius: var(--radius-md) 0 0 var(--radius-md);
     width: 100%;
     flex: 0 1 auto;
@@ -763,7 +816,7 @@ body.has-workspace .unified-workspace-card {
     height: 100%;
     min-height: 0;
     max-height: none;
-    background-color: #242424;
+    background-color: var(--bg-well);
     border: var(--border-divider);
     border-radius: 0 var(--radius-md) var(--radius-md) 0;
     display: flex;
