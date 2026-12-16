@@ -1,11 +1,11 @@
-const CACHE_NAME = 'pictopdf-v84';
+const CACHE_NAME = 'pictopdf-v85';
 
 const CORE_ASSETS = [
   './',
   './index.html',
   './manifest.json',
-  './css/styles.css?v=142',
-  './js/app.js?v=113',
+  './css/styles.css?v=143',
+  './js/app.js?v=114',
   './js/modules/state.js?v=91',
   './js/modules/blobVault.js?v=90',
   './js/modules/mediaHelpers.js?v=99',
@@ -14,7 +14,7 @@ const CORE_ASSETS = [
   './js/modules/pdfExport.js?v=99',
   './js/modules/editor.js?v=102',
   './js/modules/workspaceUI.js?v=108',
-  './js/modules/intake.js?v=107',
+  './js/modules/intake.js?v=108',
   './assets/favicon.svg',
   './assets/icons/icon-192.png',
   './assets/icons/icon-512.png',
@@ -37,8 +37,8 @@ const OPTIONAL_ASSETS = [
 const ASSETS_TO_CACHE = [...CORE_ASSETS, ...OPTIONAL_ASSETS];
 const ESSENTIAL_SHELL_ASSETS = [
   './index.html',
-  './css/styles.css?v=142',
-  './js/app.js?v=113'
+  './css/styles.css?v=143',
+  './js/app.js?v=114'
 ];
 
 async function cacheSingleAsset(cache, url) {

@@ -222,6 +222,66 @@ export function applyBatchQuality(qualityVal) {
     showToast(`Applied ${q === 100 ? 'Original (100%)' : q + '%'} quality to all ${STATE.files.length} item${STATE.files.length > 1 ? 's' : ''}`, { type: 'success' });
 }
 
+// Prompt the user for a password when an uploaded PDF is locked
+function promptPdfPassword(fileName, { isRetry = false } = {}) {
+    const modal = document.getElementById('pdfUnlockModal');
+    const nameEl = document.getElementById('pdfUnlockFilename');
+    const input = document.getElementById('pdfUnlockInput');
+    const errorEl = document.getElementById('pdfUnlockError');
+    const btnConfirm = document.getElementById('btnConfirmUnlock');
+    const btnCancel = document.getElementById('btnCancelUnlock');
+
+    if (!modal || !input || !btnConfirm || !btnCancel) {
+        return Promise.resolve(null);
+    }
+
+    if (nameEl) nameEl.textContent = fileName;
+    if (errorEl) errorEl.textContent = isRetry ? 'Incorrect password. Please try again.' : '';
+    input.value = '';
+    modal.classList.add('active');
+    modal.setAttribute('aria-hidden', 'false');
+
+    return new Promise(resolve => {
+        const cleanup = (result) => {
+            modal.classList.remove('active');
+            modal.setAttribute('aria-hidden', 'true');
+            btnConfirm.removeEventListener('click', onConfirm);
+            btnCancel.removeEventListener('click', onCancel);
+            input.removeEventListener('keydown', onKeyDown);
+            modal.removeEventListener('click', onBackdrop);
+            resolve(result);
+        };
+        const onConfirm = () => {
+            const pwd = input.value;
+            if (!pwd) {
+                if (errorEl) errorEl.textContent = 'Please enter a password.';
+                input.focus();
+                return;
+            }
+            cleanup(pwd);
+        };
+        const onCancel = () => cleanup(null);
+        const onKeyDown = (e) => {
+            if (e.key === 'Enter') {
+                e.preventDefault();
+                onConfirm();
+            } else if (e.key === 'Escape') {
+                e.preventDefault();
+                onCancel();
+            }
+        };
+        const onBackdrop = (e) => {
+            if (e.target === modal) onCancel();
+        };
+
+        btnConfirm.addEventListener('click', onConfirm);
+        btnCancel.addEventListener('click', onCancel);
+        input.addEventListener('keydown', onKeyDown);
+        modal.addEventListener('click', onBackdrop);
+        requestAnimationFrame(() => input.focus());
+    });
+}
+
 // Render every page of an imported PDF document into crisp, high-resolution image records
 export async function processPdfFile(file) {
     if (typeof pdfjsLib === 'undefined') {
@@ -231,22 +291,53 @@ export async function processPdfFile(file) {
 
     try {
         const arrayBuffer = await file.arrayBuffer();
-        const pdf = await pdfjsLib.getDocument({ data: arrayBuffer }).promise;
-        const pageRecords = [];
+        let cancelledByUser = false;
+        const loadingTask = pdfjsLib.getDocument({ data: arrayBuffer });
 
-        for (let pageNum = 1; pageNum <= pdf.numPages; pageNum++) {
+        // Reuse the live worker & parsed PDF structure across password prompts/retries
+        loadingTask.onPassword = async (updatePassword, reason) => {
+            const isRetry = reason === pdfjsLib.PasswordResponses.INCORRECT_PASSWORD;
+            const entered = await promptPdfPassword(file.name, { isRetry });
+            if (entered === null) {
+                cancelledByUser = true;
+                loadingTask.destroy();
+                return;
+            }
+            if (DOM.stickyProgressText) {
+                DOM.stickyProgressText.textContent = `Unlocking ${file.name}...`;
+            }
+            updatePassword(entered);
+        };
+
+        let pdf;
+        try {
+            pdf = await loadingTask.promise;
+        } catch (err) {
+            if (cancelledByUser) return [];
+            throw err;
+        }
+
+        const totalPages = pdf.numPages;
+        const pageRecords = new Array(totalPages);
+        const persistTasks = [];
+        const baseName = file.name.replace(/\.[^/.]+$/, "");
+        const scale = 2.0;
+
+        for (let pageNum = 1; pageNum <= totalPages; pageNum++) {
+            if (DOM.stickyProgressText) {
+                DOM.stickyProgressText.textContent = `Importing page ${pageNum} of ${totalPages}...`;
+            }
+
             const page = await pdf.getPage(pageNum);
-            const scale = 2.0;
-            const viewport = page.getViewport({ scale: scale });
-
+            const viewport = page.getViewport({ scale });
             const canvas = document.createElement('canvas');
             canvas.width = viewport.width;
             canvas.height = viewport.height;
-            const ctx = canvas.getContext('2d', { willReadFrequently: true });
+            const ctx = canvas.getContext('2d', { alpha: false });
 
             await page.render({
                 canvasContext: ctx,
-                viewport: viewport
+                viewport
             }).promise;
 
             const pageBlob = await new Promise(resolve => canvas.toBlob(resolve, 'image/jpeg', 0.98));
@@ -256,49 +347,55 @@ export async function processPdfFile(file) {
 
             if (!pageBlob) continue;
 
+            const pageIdx = pageNum - 1;
             const pageBytes = pageBlob.size;
-            const pageName = `${file.name.replace(/\.[^/.]+$/, "")}-p${pageNum}.jpg`;
+            const pageName = `${baseName}-p${pageNum}.jpg`;
             const pageFile = new File([pageBlob], pageName, { type: 'image/jpeg' });
             const recordId = Date.now() + Math.random().toString(36).substr(2, 5);
             const origKey = `orig-${recordId}`;
+            const origW = Math.max(1, Math.round(viewport.width / scale));
+            const origH = Math.max(1, Math.round(viewport.height / scale));
 
-            await blobVault.put(origKey, pageFile);
-            const thumbUrl = (await createMicroThumbnail(pageBlob, 160)) || URL.createObjectURL(pageBlob);
-
-            const origW = Math.round(viewport.width / scale);
-            const origH = Math.round(viewport.height / scale);
-            const pageRecord = {
-                id: recordId,
-                _origBlobKey: origKey,
-                _curBlobKey: origKey,
-                _originalFileRef: null,
-                _currentFileRef: null,
-                isEdited: false,
-                editCount: 0,
-                thumbUrl: thumbUrl,
-                quality: 100,
-                originalWidth: origW,
-                originalHeight: origH,
-                width: origW,
-                height: origH,
-                name: pageName,
-                originalBytes: pageBytes,
-                currentBytes: pageBytes,
-                exactPdfSize: pageBytes + 1500,
-                sizeText: formatFileSize(pageBytes),
-                originalType: 'image/jpeg',
-                type: 'image/jpeg',
-                isPdfPage: true,
-                pdfPageNum: pageNum,
-                pdfTotalPages: pdf.numPages
-            };
-            pageRecord.sizeFingerprint = getFileSizeFingerprint(pageRecord);
-
-            pageRecords.push(pageRecord);
+            // Overlap IndexedDB write + micro-thumbnail generation with next page rendering
+            persistTasks.push((async () => {
+                const [, thumbResult] = await Promise.all([
+                    blobVault.put(origKey, pageFile),
+                    createMicroThumbnail(pageBlob, 160)
+                ]);
+                const thumbUrl = thumbResult || URL.createObjectURL(pageBlob);
+                const pageRecord = {
+                    id: recordId,
+                    _origBlobKey: origKey,
+                    _curBlobKey: origKey,
+                    _originalFileRef: null,
+                    _currentFileRef: null,
+                    isEdited: false,
+                    editCount: 0,
+                    thumbUrl: thumbUrl,
+                    quality: 100,
+                    originalWidth: origW,
+                    originalHeight: origH,
+                    width: origW,
+                    height: origH,
+                    name: pageName,
+                    originalBytes: pageBytes,
+                    currentBytes: pageBytes,
+                    exactPdfSize: pageBytes + 1500,
+                    sizeText: formatFileSize(pageBytes),
+                    originalType: 'image/jpeg',
+                    type: 'image/jpeg',
+                    isPdfPage: true,
+                    pdfPageNum: pageNum,
+                    pdfTotalPages: totalPages
+                };
+                pageRecord.sizeFingerprint = getFileSizeFingerprint(pageRecord);
+                pageRecords[pageIdx] = pageRecord;
+            })());
         }
 
+        await Promise.all(persistTasks);
         pdf.destroy();
-        return pageRecords;
+        return pageRecords.filter(Boolean);
     } catch (err) {
         console.error("Failed to parse PDF file:", file.name, err);
         showToast(`Failed to import "${file.name}". It may be password-protected or corrupted.`, { type: 'error' });
