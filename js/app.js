@@ -41,8 +41,10 @@ import {
     handlePasteEvent,
     handlePasteButtonClick,
     applyBatchQuality,
+    prewarmPdfRenderWorkers,
+    terminatePdfRenderWorkers,
     processFiles
-} from './modules/intake.js?v=108';
+} from './modules/intake.js?v=117';
 
 if (typeof pdfjsLib !== 'undefined') {
     pdfjsLib.GlobalWorkerOptions.workerSrc = 'lib/pdf.worker.min.js';
@@ -148,6 +150,7 @@ function initOfflineLifecycle() {
         if (e && e.persisted) return;
         cleanupEditResources();
         cleanupWorkspaceMemoryOnExit();
+        terminatePdfRenderWorkers();
     });
 
     if (typeof document !== 'undefined') {
@@ -328,6 +331,15 @@ function initEventListeners() {
         e.preventDefault();
         if (e.dataTransfer && hasFiles(e.dataTransfer.types)) {
             dragCounter++;
+            const items = e.dataTransfer.items;
+            if (items) {
+                for (let i = 0; i < items.length; i++) {
+                    if (items[i].type === 'application/pdf') {
+                        prewarmPdfRenderWorkers();
+                        break;
+                    }
+                }
+            }
             if (DOM.globalDropOverlay) {
                 DOM.globalDropOverlay.style.display = 'flex';
                 requestAnimationFrame(() => {

@@ -1,11 +1,11 @@
-const CACHE_NAME = 'pictopdf-v85';
+const CACHE_NAME = 'pictopdf-v95';
 
 const CORE_ASSETS = [
   './',
   './index.html',
   './manifest.json',
   './css/styles.css?v=143',
-  './js/app.js?v=114',
+  './js/app.js?v=123',
   './js/modules/state.js?v=91',
   './js/modules/blobVault.js?v=90',
   './js/modules/mediaHelpers.js?v=99',
@@ -14,7 +14,7 @@ const CORE_ASSETS = [
   './js/modules/pdfExport.js?v=99',
   './js/modules/editor.js?v=102',
   './js/modules/workspaceUI.js?v=108',
-  './js/modules/intake.js?v=108',
+  './js/modules/intake.js?v=117',
   './assets/favicon.svg',
   './assets/icons/icon-192.png',
   './assets/icons/icon-512.png',
@@ -22,6 +22,7 @@ const CORE_ASSETS = [
   './lib/jspdf.umd.min.js',
   './lib/pdf.min.js',
   './lib/pdf.worker.min.js',
+  './lib/pdf-render-worker.js?v=4',
   './lib/jszip.min.js'
 ];
 
@@ -38,7 +39,7 @@ const ASSETS_TO_CACHE = [...CORE_ASSETS, ...OPTIONAL_ASSETS];
 const ESSENTIAL_SHELL_ASSETS = [
   './index.html',
   './css/styles.css?v=143',
-  './js/app.js?v=114'
+  './js/app.js?v=123'
 ];
 
 async function cacheSingleAsset(cache, url) {
@@ -135,9 +136,6 @@ self.addEventListener('fetch', (event) => {
 
   if (event.request.mode === 'navigate') {
     event.respondWith((async () => {
-      const cachedShell = (await caches.match(event.request)) || (await caches.match('./index.html'));
-      if (cachedShell) return cachedShell;
-
       try {
         const networkResponse = await fetch(event.request);
         if (networkResponse && networkResponse.ok && networkResponse.type === 'basic') {
@@ -146,6 +144,8 @@ self.addEventListener('fetch', (event) => {
         }
         return networkResponse;
       } catch (_) {
+        const cachedShell = (await caches.match(event.request)) || (await caches.match('./index.html'));
+        if (cachedShell) return cachedShell;
         return new Response(
           '<!DOCTYPE html><html lang="en"><head><meta charset="UTF-8"><title>PicToPDF Offline</title></head><body style="font-family:system-ui,sans-serif;padding:2rem;background:#0b0b0d;color:#f5f5f7;"><h1>PicToPDF is Offline</h1><p>Please reconnect once to complete offline caching, then reload.</p></body></html>',
           { status: 503, statusText: 'Service Unavailable', headers: { 'Content-Type': 'text/html; charset=utf-8' } }
