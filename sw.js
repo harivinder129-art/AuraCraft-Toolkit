@@ -1,18 +1,18 @@
-const CACHE_NAME = 'pictopdf-v97';
+const CACHE_NAME = 'pictopdf-v98';
 
 const CORE_ASSETS = [
   './',
   './index.html',
   './manifest.json',
-  './css/styles.css?v=143',
-  './js/app.js?v=125',
+  './css/styles.css?v=144',
+  './js/app.js?v=126',
   './js/modules/state.js?v=92',
   './js/modules/blobVault.js?v=90',
   './js/modules/mediaHelpers.js?v=99',
   './js/modules/heic.js?v=99',
   './js/modules/compression.js?v=99',
   './js/modules/pdfExport.js?v=99',
-  './js/modules/editor.js?v=102',
+  './js/modules/editor.js?v=103',
   './js/modules/workspaceUI.js?v=108',
   './js/modules/intake.js?v=119',
   './assets/favicon.svg',
@@ -41,13 +41,38 @@ const OPTIONAL_ASSETS = [
 const ASSETS_TO_CACHE = [...CORE_ASSETS, ...OPTIONAL_ASSETS];
 const ESSENTIAL_SHELL_ASSETS = [
   './index.html',
-  './css/styles.css?v=143',
-  './js/app.js?v=125'
+  './css/styles.css?v=144',
+  './js/app.js?v=126'
 ];
 
+// Heavy vendor/WASM/worker binaries and ?v= versioned modules stay immutable per URL,
+// so reusing an existing cache hit avoids re-downloading ~10+ MB on every SW version bump.
+const IMMUTABLE_HEAVY_ASSETS = new Set([
+  ...OPTIONAL_ASSETS,
+  './lib/lucide.min.js',
+  './lib/jspdf.umd.min.js',
+  './lib/jszip.min.js',
+  './assets/favicon.svg',
+  './assets/icons/icon-192.png',
+  './assets/icons/icon-512.png'
+]);
+
+function isImmutableAssetUrl(url) {
+  return IMMUTABLE_HEAVY_ASSETS.has(url) || url.includes('?v=');
+}
+
 async function cacheSingleAsset(cache, url) {
+  if (isImmutableAssetUrl(url)) {
+    const existingMatch = await caches.match(url);
+    if (existingMatch) {
+      await cache.put(url, existingMatch);
+      return true;
+    }
+  }
+
   try {
-    const response = await fetch(new Request(url, { cache: 'reload' }));
+    const fetchOpts = isImmutableAssetUrl(url) ? { cache: 'default' } : { cache: 'reload' };
+    const response = await fetch(new Request(url, fetchOpts));
     if (response && response.ok && (response.type === 'basic' || response.type === 'cors')) {
       await cache.put(url, response.clone());
       return true;

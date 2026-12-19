@@ -508,3 +508,68 @@ test('BlobVaultStore reconnects automatically after idle InvalidStateError and p
         else globalThis.createImageBitmap = prevCreateBitmap;
     }
 });
+
+test('sw.js reuses cached immutable heavy WASM/vendor assets without re-fetching on cache upgrade', async () => {
+    const rootDir = path.resolve(path.dirname(new URL(import.meta.url).pathname.replace(/^\/([A-Za-z]:)/, '$1')), '..');
+    const swSrc = fs.readFileSync(path.join(rootDir, 'sw.js'), 'utf8');
+
+    const cachedWasm = { ok: true, status: 200, type: 'basic', clone: () => cachedWasm, text: async () => 'cached-wasm' };
+    const oldCacheMap = new Map([
+        ['./lib/pdfium-fast.wasm?v=2', cachedWasm],
+        ['./lib/libheif.wasm?v=63', cachedWasm],
+        ['./lib/jspdf.umd.min.js', cachedWasm],
+        ['./index.html', { ok: true, status: 200, type: 'basic', clone: () => ({}), text: async () => 'old-html' }]
+    ]);
+    const cacheStore = new Map([['pictopdf-v97', oldCacheMap]]);
+    const fetchedUrls = [];
+
+    const mockCaches = {
+        open: async (name) => {
+            if (!cacheStore.has(name)) cacheStore.set(name, new Map());
+            const m = cacheStore.get(name);
+            return { put: async (req, res) => m.set(typeof req === 'string' ? req : req.url, res), keys: async () => Array.from(m.keys()) };
+        },
+        keys: async () => Array.from(cacheStore.keys()),
+        delete: async (name) => cacheStore.delete(name),
+        match: async (req) => {
+            const url = typeof req === 'string' ? req : req.url;
+            for (const map of cacheStore.values()) {
+                if (map.has(url)) return map.get(url);
+            }
+            return undefined;
+        }
+    };
+
+    const listeners = {};
+    const sandbox = {
+        self: {
+            location: { origin: 'https://app.local' },
+            addEventListener: (evt, fn) => { listeners[evt] = fn; },
+            skipWaiting: async () => {},
+            clients: { claim: async () => {} }
+        },
+        caches: mockCaches,
+        Request: class { constructor(url, opts = {}) { this.url = url; this.opts = opts; } },
+        fetch: async (req) => {
+            const url = typeof req === 'string' ? req : req.url;
+            fetchedUrls.push(url);
+            const res = { ok: true, status: 200, type: 'basic', clone: () => res, text: async () => `fresh:${url}` };
+            return res;
+        },
+        URL,
+        Response
+    };
+
+    vm.runInNewContext(`${swSrc}\nglobalThis.__swMeta = { CACHE_NAME };`, sandbox);
+
+    let installPromise;
+    listeners.install({ waitUntil: (p) => { installPromise = p; } });
+    await installPromise;
+
+    assert.equal(fetchedUrls.includes('./lib/pdfium-fast.wasm?v=2'), false, 'Should reuse cached PDFium WASM without network fetch');
+    assert.equal(fetchedUrls.includes('./lib/libheif.wasm?v=63'), false, 'Should reuse cached libheif WASM without network fetch');
+    assert.equal(fetchedUrls.includes('./lib/jspdf.umd.min.js'), false, 'Should reuse cached jspdf without network fetch');
+    assert.equal(fetchedUrls.includes('./index.html'), true, 'Should still fetch fresh unversioned index.html');
+    const newCache = cacheStore.get(sandbox.__swMeta.CACHE_NAME);
+    assert.equal(newCache.get('./lib/pdfium-fast.wasm?v=2'), cachedWasm);
+});

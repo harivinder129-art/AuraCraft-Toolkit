@@ -51,6 +51,8 @@ let editState = {
     tempDataUrl: null,
     perspectiveMode: false,
     perspectiveDraggingNode: null,
+    dragBounds: null,
+    dragPreviewOffset: null,
     perspectivePoints: [
         { x: 0, y: 0 },
         { x: 100, y: 0 },
@@ -63,6 +65,8 @@ let editPreviewFrame = null;
 let editPreviewGeneration = 0;
 let editPreviewTimer = null;
 let editPreviewObjectUrl = null;
+let editFilterFrame = null;
+let _lastPerspectiveUiMode = null;
 let _editSessionSource = { key: null, canvas: null, natW: 0, natH: 0 };
 let _editContainerResizeObserver = null;
 let _editRevealFrame = null;
@@ -87,10 +91,15 @@ function resetCropWorkspaceVisualState() {
         DOM.cropBox.style.top = '';
         DOM.cropBox.style.width = '';
         DOM.cropBox.style.height = '';
+        DOM.cropBox.style.transform = '';
+        DOM.cropBox.classList.remove('is-dragging');
     }
     if (DOM.perspectiveSvg) DOM.perspectiveSvg.style.display = 'none';
     if (DOM.perspectiveHandles) DOM.perspectiveHandles.style.display = 'none';
     if (DOM.resizerFitOverlay) DOM.resizerFitOverlay.style.display = 'none';
+    _lastPerspectiveUiMode = null;
+    editState.dragPreviewOffset = null;
+    editState.dragBounds = null;
 }
 
 function stopEditContainerObserver() {
@@ -812,23 +821,39 @@ function updateEditPreview(resetCropBox = false, { immediate = false } = {}) {
     });
 }
 
-function updatePerspectiveUI() {
+function updatePerspectiveUI(changedIdx = -1) {
     if (editState.perspectiveMode) {
-        DOM.cropBox.style.display = 'none';
-        DOM.perspectiveSvg.style.display = 'block';
-        DOM.perspectiveHandles.style.display = 'block';
+        if (_lastPerspectiveUiMode !== true) {
+            DOM.cropBox.style.display = 'none';
+            DOM.perspectiveSvg.style.display = 'block';
+            DOM.perspectiveHandles.style.display = 'block';
+            _lastPerspectiveUiMode = true;
+        }
 
         const pts = editState.perspectivePoints;
         DOM.perspectivePolygon.setAttribute('points', `${pts[0].x},${pts[0].y} ${pts[1].x},${pts[1].y} ${pts[2].x},${pts[2].y} ${pts[3].x},${pts[3].y}`);
 
-        DOM.phTl.style.left = pts[0].x + 'px'; DOM.phTl.style.top = pts[0].y + 'px';
-        DOM.phTr.style.left = pts[1].x + 'px'; DOM.phTr.style.top = pts[1].y + 'px';
-        DOM.phBr.style.left = pts[2].x + 'px'; DOM.phBr.style.top = pts[2].y + 'px';
-        DOM.phBl.style.left = pts[3].x + 'px'; DOM.phBl.style.top = pts[3].y + 'px';
-    } else {
+        const handles = [DOM.phTl, DOM.phTr, DOM.phBr, DOM.phBl];
+        if (changedIdx >= 0 && changedIdx < 4) {
+            const h = handles[changedIdx];
+            const pt = pts[changedIdx];
+            if (h && pt) {
+                h.style.translate = `${pt.x}px ${pt.y}px 0px`;
+            }
+        } else {
+            for (let i = 0; i < 4; i++) {
+                const h = handles[i];
+                const pt = pts[i];
+                if (h && pt) {
+                    h.style.translate = `${pt.x}px ${pt.y}px 0px`;
+                }
+            }
+        }
+    } else if (_lastPerspectiveUiMode !== false) {
         DOM.cropBox.style.display = 'block';
         DOM.perspectiveSvg.style.display = 'none';
         DOM.perspectiveHandles.style.display = 'none';
+        _lastPerspectiveUiMode = false;
     }
 }
 
@@ -924,12 +949,22 @@ export function initEditEvents({ updateUIState } = {}) {
         editState.filters.contrast = parseInt(DOM.filterContrast.value);
         editState.filters.grayscale = parseInt(DOM.filterGrayscale.value);
         editState.filters.sepia = parseInt(DOM.filterSepia.value);
-        updateFilterBadges();
-        syncFilterPresetButtons();
-
-        // GPU Real-Time hardware acceleration: apply CSS filter directly for instant 60 FPS slider response
-        if (DOM.cropSourceImage) {
-            DOM.cropSourceImage.style.filter = getEditFilterCss();
+        if (editFilterFrame === null && typeof requestAnimationFrame === 'function') {
+            editFilterFrame = requestAnimationFrame(() => {
+                editFilterFrame = null;
+                updateFilterBadges();
+                syncFilterPresetButtons();
+                // GPU Real-Time hardware acceleration: apply CSS filter once per display frame
+                if (DOM.cropSourceImage) {
+                    DOM.cropSourceImage.style.filter = getEditFilterCss();
+                }
+            });
+        } else if (typeof requestAnimationFrame !== 'function') {
+            updateFilterBadges();
+            syncFilterPresetButtons();
+            if (DOM.cropSourceImage) {
+                DOM.cropSourceImage.style.filter = getEditFilterCss();
+            }
         }
     };
 
@@ -1199,6 +1234,14 @@ export function initEditEvents({ updateUIState } = {}) {
         editState.startY = e.clientY;
         editState.startLeft = parseInt(DOM.cropBox.style.left) || 0;
         editState.startTop = parseInt(DOM.cropBox.style.top) || 0;
+        editState.dragBounds = {
+            w: DOM.cropSourceImage.clientWidth,
+            h: DOM.cropSourceImage.clientHeight,
+            boxW: parseInt(DOM.cropBox.style.width) || 0,
+            boxH: parseInt(DOM.cropBox.style.height) || 0
+        };
+        editState.dragPreviewOffset = { dx: 0, dy: 0, left: editState.startLeft, top: editState.startTop };
+        DOM.cropBox.classList.add('is-dragging');
 
         DOM.cropBox.setPointerCapture(e.pointerId);
     });
@@ -1260,6 +1303,13 @@ export function initEditEvents({ updateUIState } = {}) {
             editState.startHeight = parseInt(DOM.cropBox.style.height) || 100;
             editState.startLeft = parseInt(DOM.cropBox.style.left) || 0;
             editState.startTop = parseInt(DOM.cropBox.style.top) || 0;
+            editState.dragBounds = {
+                w: DOM.cropSourceImage.clientWidth,
+                h: DOM.cropSourceImage.clientHeight,
+                boxW: editState.startWidth,
+                boxH: editState.startHeight
+            };
+            DOM.cropBox.classList.add('is-dragging');
 
             handle.setPointerCapture(e.pointerId);
         };
@@ -1293,6 +1343,13 @@ export function initEditEvents({ updateUIState } = {}) {
             editState.startY = clientY;
             editState.startLeft = editState.perspectivePoints[idx].x;
             editState.startTop = editState.perspectivePoints[idx].y;
+            editState.dragBounds = {
+                w: DOM.cropSourceImage.clientWidth,
+                h: DOM.cropSourceImage.clientHeight,
+                boxW: 0,
+                boxH: 0
+            };
+            handle.classList.add('is-dragging');
         };
         handle.addEventListener('pointerdown', (e) => {
             if (!isCropTabActive()) return;
@@ -1360,32 +1417,54 @@ function applyResizerFitMove(startOffsetX, startOffsetY, deltaX, deltaY) {
 }
 
 function applyPerspectivePointMove(idx, startX, startY, deltaX, deltaY) {
-    const displayedW = DOM.cropSourceImage.clientWidth;
-    const displayedH = DOM.cropSourceImage.clientHeight;
+    const bounds = editState.dragBounds;
+    const displayedW = bounds ? bounds.w : DOM.cropSourceImage.clientWidth;
+    const displayedH = bounds ? bounds.h : DOM.cropSourceImage.clientHeight;
     const newX = Math.max(0, Math.min(startX + deltaX, displayedW));
     const newY = Math.max(0, Math.min(startY + deltaY, displayedH));
 
     editState.perspectivePoints[idx] = { x: newX, y: newY };
-    capturePerspectiveFractions();
-    updatePerspectiveUI();
+    if (displayedW > 0 && displayedH > 0) {
+        editState.perspectiveFractions = editState.perspectivePoints.map(pt => ({
+            x: Math.max(0, Math.min(1, pt.x / displayedW)),
+            y: Math.max(0, Math.min(1, pt.y / displayedH))
+        }));
+    }
+    updatePerspectiveUI(idx);
 }
 
-function applyCropMove(startLeft, startTop, deltaX, deltaY) {
-    const displayedW = DOM.cropSourceImage.clientWidth;
-    const displayedH = DOM.cropSourceImage.clientHeight;
-    const boxW = parseInt(DOM.cropBox.style.width) || 0;
-    const boxH = parseInt(DOM.cropBox.style.height) || 0;
+function applyCropMove(startLeft, startTop, deltaX, deltaY, { useTransform = false } = {}) {
+    const bounds = editState.dragBounds;
+    const displayedW = bounds ? bounds.w : DOM.cropSourceImage.clientWidth;
+    const displayedH = bounds ? bounds.h : DOM.cropSourceImage.clientHeight;
+    const boxW = bounds ? bounds.boxW : (parseInt(DOM.cropBox.style.width) || 0);
+    const boxH = bounds ? bounds.boxH : (parseInt(DOM.cropBox.style.height) || 0);
     const newLeft = Math.max(0, Math.min(startLeft + deltaX, displayedW - boxW));
     const newTop = Math.max(0, Math.min(startTop + deltaY, displayedH - boxH));
 
-    DOM.cropBox.style.left = newLeft + 'px';
-    DOM.cropBox.style.top = newTop + 'px';
-    captureCropFractions();
+    if (useTransform) {
+        const dx = newLeft - startLeft;
+        const dy = newTop - startTop;
+        editState.dragPreviewOffset = { dx, dy, left: newLeft, top: newTop };
+        DOM.cropBox.style.transform = `translate3d(${dx}px, ${dy}px, 0)`;
+    } else {
+        DOM.cropBox.style.left = newLeft + 'px';
+        DOM.cropBox.style.top = newTop + 'px';
+    }
+    if (displayedW > 0 && displayedH > 0) {
+        editState.cropFractions = {
+            left: newLeft / displayedW,
+            top: newTop / displayedH,
+            width: boxW / displayedW,
+            height: boxH / displayedH
+        };
+    }
 }
 
 function applyCropResize(resizeNode, startW, startH, startL, startT, deltaX, deltaY) {
-    const displayedW = DOM.cropSourceImage.clientWidth;
-    const displayedH = DOM.cropSourceImage.clientHeight;
+    const bounds = editState.dragBounds;
+    const displayedW = bounds ? bounds.w : DOM.cropSourceImage.clientWidth;
+    const displayedH = bounds ? bounds.h : DOM.cropSourceImage.clientHeight;
     let newW = startW;
     let newH = startH;
     let newL = startL;
@@ -1451,7 +1530,14 @@ function applyCropResize(resizeNode, startW, startH, startL, startT, deltaX, del
     DOM.cropBox.style.height = newH + 'px';
     DOM.cropBox.style.left = newL + 'px';
     DOM.cropBox.style.top = newT + 'px';
-    captureCropFractions();
+    if (displayedW > 0 && displayedH > 0) {
+        editState.cropFractions = {
+            left: newL / displayedW,
+            top: newT / displayedH,
+            width: newW / displayedW,
+            height: newH / displayedH
+        };
+    }
 }
 
 function handlePointerMove(e) {
@@ -1479,7 +1565,7 @@ function handlePointerMove(e) {
     }
 
     if (editState.dragging) {
-        applyCropMove(editState.startLeft, editState.startTop, e.clientX - editState.startX, e.clientY - editState.startY);
+        applyCropMove(editState.startLeft, editState.startTop, e.clientX - editState.startX, e.clientY - editState.startY, { useTransform: true });
     }
 
     if (editState.resizing) {
@@ -1496,11 +1582,20 @@ function handlePointerMove(e) {
 }
 
 function endEditPointer() {
+    if (editState.dragging && editState.dragPreviewOffset) {
+        DOM.cropBox.style.left = editState.dragPreviewOffset.left + 'px';
+        DOM.cropBox.style.top = editState.dragPreviewOffset.top + 'px';
+        DOM.cropBox.style.transform = '';
+        editState.dragPreviewOffset = null;
+    }
+    if (DOM.cropBox) DOM.cropBox.classList.remove('is-dragging');
     if (editState.resizing || editState.dragging) {
         captureCropFractions();
         syncResizerUI(true);
     }
     if (editState.perspectiveDraggingNode !== null) {
+        const pHandles = [DOM.phTl, DOM.phTr, DOM.phBr, DOM.phBl];
+        pHandles[editState.perspectiveDraggingNode]?.classList.remove('is-dragging');
         capturePerspectiveFractions();
     }
     editState.dragging = false;
@@ -1508,11 +1603,16 @@ function endEditPointer() {
     editState.resizeNode = null;
     editState.perspectiveDraggingNode = null;
     editState.resizerDragging = false;
+    editState.dragBounds = null;
 }
 
 export function closeEditInterface() {
     ++editPreviewGeneration;
     stopEditContainerObserver();
+    if (editFilterFrame !== null && typeof cancelAnimationFrame === 'function') {
+        cancelAnimationFrame(editFilterFrame);
+        editFilterFrame = null;
+    }
     if (editPreviewFrame !== null && typeof cancelAnimationFrame === 'function') {
         cancelAnimationFrame(editPreviewFrame);
         editPreviewFrame = null;

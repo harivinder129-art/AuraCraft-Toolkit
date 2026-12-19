@@ -2400,6 +2400,11 @@ input[type="range"]:focus-visible,
     box-sizing: border-box;
     z-index: var(--z-crop);
     touch-action: none;
+    contain: layout style;
+}
+
+.crop-box.is-dragging {
+    will-change: transform;
 }
 
 .crop-box::after {
@@ -2524,6 +2529,8 @@ input[type="range"]:focus-visible,
 
 .perspective-handle {
     position: absolute;
+    top: 0;
+    left: 0;
     width: 24px;
     height: 24px;
     background-color: var(--perspective-bg);
@@ -2535,6 +2542,11 @@ input[type="range"]:focus-visible,
     z-index: var(--z-handle);
     touch-action: none;
     box-shadow: var(--crop-handle-shadow);
+    contain: layout style;
+}
+
+.perspective-handle.is-dragging {
+    will-change: translate, transform;
 }
 
 .perspective-handle::after {

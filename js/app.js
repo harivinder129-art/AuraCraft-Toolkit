@@ -24,7 +24,7 @@ import {
     openEditInterface,
     resetEdits,
     cleanupEditResources
-} from './modules/editor.js?v=102';
+} from './modules/editor.js?v=103';
 import {
     setMobileActiveTab,
     initWorkspaceListDelegation,
