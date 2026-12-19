@@ -2,7 +2,7 @@
    PicToPDF Client-Side Compression, Canvas Pool & Size Estimation Engine
    ========================================================================== */
 
-import { STATE, DOM, PAGE_PRESETS, MARGIN_SIZES } from './state.js?v=91';
+import { STATE, DOM, PAGE_PRESETS, MARGIN_SIZES } from './state.js?v=92';
 import {
     isMobileDevice,
     setCachedBitmap,

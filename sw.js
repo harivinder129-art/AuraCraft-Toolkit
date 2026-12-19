@@ -1,12 +1,12 @@
-const CACHE_NAME = 'pictopdf-v95';
+const CACHE_NAME = 'pictopdf-v97';
 
 const CORE_ASSETS = [
   './',
   './index.html',
   './manifest.json',
   './css/styles.css?v=143',
-  './js/app.js?v=123',
-  './js/modules/state.js?v=91',
+  './js/app.js?v=125',
+  './js/modules/state.js?v=92',
   './js/modules/blobVault.js?v=90',
   './js/modules/mediaHelpers.js?v=99',
   './js/modules/heic.js?v=99',
@@ -14,19 +14,22 @@ const CORE_ASSETS = [
   './js/modules/pdfExport.js?v=99',
   './js/modules/editor.js?v=102',
   './js/modules/workspaceUI.js?v=108',
-  './js/modules/intake.js?v=117',
+  './js/modules/intake.js?v=119',
   './assets/favicon.svg',
   './assets/icons/icon-192.png',
   './assets/icons/icon-512.png',
   './lib/lucide.min.js',
   './lib/jspdf.umd.min.js',
-  './lib/pdf.min.js',
-  './lib/pdf.worker.min.js',
-  './lib/pdf-render-worker.js?v=4',
   './lib/jszip.min.js'
 ];
 
 const OPTIONAL_ASSETS = [
+  './lib/pdfium-render-worker.js?v=2',
+  './lib/pdfium-fast.js?v=2',
+  './lib/pdfium-fast.wasm?v=2',
+  './lib/pdf.min.js',
+  './lib/pdf.worker.min.js',
+  './lib/pdf-render-worker.js?v=4',
   './lib/heic-webcodecs.js?v=63',
   './lib/heic-simd-dec.js?v=63',
   './lib/heic-simd-dec.wasm?v=63',
@@ -39,7 +42,7 @@ const ASSETS_TO_CACHE = [...CORE_ASSETS, ...OPTIONAL_ASSETS];
 const ESSENTIAL_SHELL_ASSETS = [
   './index.html',
   './css/styles.css?v=143',
-  './js/app.js?v=123'
+  './js/app.js?v=125'
 ];
 
 async function cacheSingleAsset(cache, url) {

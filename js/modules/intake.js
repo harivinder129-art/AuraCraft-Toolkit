@@ -2,7 +2,7 @@
    PicToPDF File Upload, PDF Rasterization, Clipboard Paste & Batch Quality
    ========================================================================== */
 
-import { STATE, DOM } from './state.js?v=91';
+import { STATE, DOM } from './state.js?v=92';
 import { blobVault } from './blobVault.js?v=90';
 import {
     isMobileDevice,
@@ -282,11 +282,107 @@ function promptPdfPassword(fileName, { isRetry = false } = {}) {
     });
 }
 
-const PDF_RENDER_WORKER_URL = 'lib/pdf-render-worker.js?v=4';
+const PDF_JS_WORKER_URL = 'lib/pdf-render-worker.js?v=4';
+const PDF_PDFIUM_WORKER_URL = 'lib/pdfium-render-worker.js?v=2';
+const PDF_PDFIUM_WASM_URL = 'lib/pdfium-fast.wasm?v=2';
 const PDF_POOL_IDLE_TTL_MS = 90000;
+const PDF_WASM_SIMD_PROBE = new Uint8Array([
+    0x00, 0x61, 0x73, 0x6d, 0x01, 0x00, 0x00, 0x00,
+    0x01, 0x05, 0x01, 0x60, 0x00, 0x01, 0x7b,
+    0x03, 0x02, 0x01, 0x00,
+    0x0a, 0x08, 0x01, 0x06, 0x00, 0x41, 0x00, 0xfd, 0x0f, 0x0b
+]);
 const pdfIdleWorkerPool = [];
 let pdfPoolIdleTimer = null;
 let activePdfWorkerCount = 0;
+let _sharedPdfiumWasmModulePromise = null;
+let _pdfiumEngineDisabled = false;
+let _pdfJsLoadPromise = null;
+const _wasmSentWorkers = new WeakSet();
+
+async function ensurePdfJsLoaded() {
+    if (typeof pdfjsLib !== 'undefined') {
+        if (pdfjsLib.GlobalWorkerOptions) {
+            pdfjsLib.GlobalWorkerOptions.workerSrc = 'lib/pdf.worker.min.js';
+        }
+        return pdfjsLib;
+    }
+    if (_pdfJsLoadPromise) return _pdfJsLoadPromise;
+    _pdfJsLoadPromise = new Promise((resolve, reject) => {
+        if (typeof document === 'undefined' || !document.head) {
+            reject(new Error('PDF.js fallback unavailable in non-DOM context'));
+            return;
+        }
+        const script = document.createElement('script');
+        script.src = 'lib/pdf.min.js';
+        script.async = true;
+        script.onload = () => {
+            if (typeof pdfjsLib !== 'undefined') {
+                if (pdfjsLib.GlobalWorkerOptions) {
+                    pdfjsLib.GlobalWorkerOptions.workerSrc = 'lib/pdf.worker.min.js';
+                }
+                resolve(pdfjsLib);
+            } else {
+                reject(new Error('PDF.js loaded without pdfjsLib global'));
+            }
+        };
+        script.onerror = () => reject(new Error('Failed to load lib/pdf.min.js'));
+        document.head.appendChild(script);
+    }).catch((err) => {
+        _pdfJsLoadPromise = null;
+        throw err;
+    });
+    return _pdfJsLoadPromise;
+}
+
+export function supportsPdfiumWasm() {
+    if (_pdfiumEngineDisabled) return false;
+    if (typeof location !== 'undefined' && location.protocol === 'file:') return false;
+    if (typeof WebAssembly !== 'object' || typeof WebAssembly.validate !== 'function') return false;
+    try {
+        return WebAssembly.validate(PDF_WASM_SIMD_PROBE);
+    } catch (_) {
+        return false;
+    }
+}
+
+function getPreferredPdfEngine() {
+    return (supportsPdfiumWasm() && canUsePdfWorkerPool()) ? 'pdfium' : 'pdfjs';
+}
+
+async function getSharedPdfiumWasmModule() {
+    if (_pdfiumEngineDisabled) return null;
+    if (_sharedPdfiumWasmModulePromise) return _sharedPdfiumWasmModulePromise;
+
+    _sharedPdfiumWasmModulePromise = (async () => {
+        const res = await fetch(PDF_PDFIUM_WASM_URL);
+        if (!res.ok) {
+            throw new Error(`Failed to fetch PDFium WASM (${res.status})`);
+        }
+        if (typeof WebAssembly.compileStreaming === 'function') {
+            try {
+                return await WebAssembly.compileStreaming(res.clone());
+            } catch (_) { }
+        }
+        const bytes = await res.arrayBuffer();
+        return await WebAssembly.compile(bytes);
+    })().catch((err) => {
+        console.warn('PDFium WASM disabled, falling back to PDF.js:', err);
+        _pdfiumEngineDisabled = true;
+        _sharedPdfiumWasmModulePromise = null;
+        return null;
+    });
+
+    return _sharedPdfiumWasmModulePromise;
+}
+
+function attachPdfiumWasmIfNeeded(worker, payload, wasmModule) {
+    if (worker?._pdfEngine === 'pdfium' && wasmModule && !_wasmSentWorkers.has(worker)) {
+        _wasmSentWorkers.add(worker);
+        return { ...payload, wasmModule };
+    }
+    return payload;
+}
 
 export function getPdfWorkerPoolSize() {
     const cores = (typeof navigator !== 'undefined' && navigator.hardwareConcurrency) || 4;
@@ -332,20 +428,48 @@ function schedulePdfPoolCleanup() {
     }, PDF_POOL_IDLE_TTL_MS);
 }
 
+function spawnPdfWorker(engine) {
+    const worker = new Worker(engine === 'pdfium' ? PDF_PDFIUM_WORKER_URL : PDF_JS_WORKER_URL);
+    worker._pdfEngine = engine;
+    worker._lastHeapBytes = 0;
+    return worker;
+}
+
 export function prewarmPdfRenderWorkers(targetCount = getPdfWorkerPoolSize()) {
     try {
         if (typeof location !== 'undefined' && location.protocol === 'file:') return;
-        if (typeof pdfjsLib === 'undefined' || !canUsePdfWorkerPool()) return;
+        const usePdfium = supportsPdfiumWasm();
+        if (!canUsePdfWorkerPool()) return;
+        if (!usePdfium) {
+            ensurePdfJsLoaded().catch(() => { });
+        }
         if (pdfPoolIdleTimer) {
             clearTimeout(pdfPoolIdleTimer);
             pdfPoolIdleTimer = null;
         }
+        const engine = usePdfium ? 'pdfium' : 'pdfjs';
         const cappedTarget = Math.max(1, Math.min(getPdfWorkerPoolSize(), targetCount));
         while (pdfIdleWorkerPool.length + activePdfWorkerCount < cappedTarget) {
-            pdfIdleWorkerPool.push(new Worker(PDF_RENDER_WORKER_URL));
+            pdfIdleWorkerPool.push(spawnPdfWorker(engine));
         }
         if (pdfIdleWorkerPool.length > 0) {
             schedulePdfPoolCleanup();
+        }
+        if (usePdfium) {
+            getSharedPdfiumWasmModule().then((wasmModule) => {
+                if (!wasmModule) {
+                    terminatePdfRenderWorkers();
+                    return;
+                }
+                for (const w of pdfIdleWorkerPool) {
+                    if (w._pdfEngine === 'pdfium' && !_wasmSentWorkers.has(w)) {
+                        _wasmSentWorkers.add(w);
+                        try {
+                            w.postMessage({ type: 'warmup', id: `warmup_${Date.now()}`, wasmModule });
+                        } catch (_) { }
+                    }
+                }
+            });
         }
     } catch (_) { }
 }
@@ -361,17 +485,22 @@ export function terminatePdfRenderWorkers() {
     }
 }
 
-function acquirePdfRenderWorkers(count) {
+function acquirePdfRenderWorkers(count, engine = getPreferredPdfEngine()) {
     if (pdfPoolIdleTimer) {
         clearTimeout(pdfPoolIdleTimer);
         pdfPoolIdleTimer = null;
     }
     const acquired = [];
     while (acquired.length < count && pdfIdleWorkerPool.length > 0) {
-        acquired.push(pdfIdleWorkerPool.pop());
+        const worker = pdfIdleWorkerPool.pop();
+        if (worker._pdfEngine === engine) {
+            acquired.push(worker);
+        } else {
+            try { worker.terminate(); } catch (_) { }
+        }
     }
     while (acquired.length < count) {
-        acquired.push(new Worker(PDF_RENDER_WORKER_URL));
+        acquired.push(spawnPdfWorker(engine));
     }
     activePdfWorkerCount += acquired.length;
     return acquired;
@@ -379,9 +508,13 @@ function acquirePdfRenderWorkers(count) {
 
 function releasePdfRenderWorkers(workers, maxRetain = 4) {
     activePdfWorkerCount = Math.max(0, activePdfWorkerCount - workers.length);
+    const preferredEngine = getPreferredPdfEngine();
+    const maxWasmHeapBytes = isMobileDevice() ? 128 * 1024 * 1024 : 384 * 1024 * 1024;
     for (const worker of workers) {
         if (!worker) continue;
-        if (pdfIdleWorkerPool.length < maxRetain) {
+        const oversizedWasm = worker._pdfEngine === 'pdfium' && (worker._lastHeapBytes || 0) > maxWasmHeapBytes;
+        const mismatchedEngine = worker._pdfEngine && worker._pdfEngine !== preferredEngine;
+        if (!oversizedWasm && !mismatchedEngine && pdfIdleWorkerPool.length < maxRetain) {
             pdfIdleWorkerPool.push(worker);
         } else {
             try { worker.terminate(); } catch (_) { }
@@ -404,17 +537,24 @@ async function persistBlobWithBackpressure(key, blob) {
     }
 }
 
-async function releasePdfPreInitSession(session) {
-    if (!session || session.consumed || session.workers.length === 0) return;
-    session.consumed = true;
-    const workers = session.workers.splice(0);
-    try {
-        await Promise.allSettled(Array.from(session.initPromises.values()));
-        await Promise.allSettled(workers.map(w => callPdfRenderWorker(w, { type: 'releaseDoc', shrinkCanvases: true })));
-        releasePdfRenderWorkers(workers, getPdfWorkerPoolSize());
-    } catch (_) {
-        activePdfWorkerCount = Math.max(0, activePdfWorkerCount - workers.length);
-        workers.forEach(w => { try { w.terminate(); } catch (_) { } });
+async function recordRenderedPdfPage({ pageNum, totalPages, baseName, res, pageRecords, persistTasks }) {
+    if (res.pageBlob) {
+        const { pageRecord, persistPromise, thumbReadyPromise } = persistPdfPageRecord({
+            pageNum: res.pageNum,
+            totalPages,
+            baseName,
+            pageBlob: res.pageBlob,
+            thumbBlob: res.thumbBlob,
+            origW: res.origW,
+            origH: res.origH
+        });
+        if (thumbReadyPromise) {
+            pageRecord.thumbUrl = await thumbReadyPromise;
+        }
+        pageRecords[res.pageNum - 1] = pageRecord;
+        persistTasks.push(persistPromise);
+    } else {
+        pageRecords[(res.pageNum || pageNum) - 1] = null;
     }
 }
 
@@ -479,6 +619,9 @@ function callPdfRenderWorker(worker, payload, transfer = [], onPasswordPrompt = 
             }
             worker.removeEventListener('message', onMessage);
             worker.removeEventListener('error', onError);
+            if (typeof ev.data.heapBytes === 'number') {
+                worker._lastHeapBytes = ev.data.heapBytes;
+            }
             if (ev.data.ok) resolve(ev.data);
             else {
                 const err = new Error(ev.data.error || 'PDF worker execution failed');
@@ -497,41 +640,23 @@ function callPdfRenderWorker(worker, payload, transfer = [], onPasswordPrompt = 
     });
 }
 
-// Render all pages of a PDF cleanly using the warm multi-worker pool (single-thread fallback if unsupported)
+// Render all pages of a PDF cleanly using the warm multi-worker pool (lazy PDF.js fallback if needed)
 export async function processPdfFile(file, {
     onPasswordWaitMs = null,
     progressPrefix = '',
     preloadedBufferPromise = null,
     keepCanvasBuffers = false,
-    preInitSession = null,
-    nextPreInitSession = null
+    forcePdfJsFallback = false
 } = {}) {
-    if (typeof pdfjsLib === 'undefined') {
-        showToast("PDF import failed: PDF.js library is not loaded.", { type: 'error' });
-        return [];
-    }
+    const workerPoolSupported = canUsePdfWorkerPool();
+    const wantsPdfium = !forcePdfJsFallback && workerPoolSupported && supportsPdfiumWasm();
 
     try {
-        const preInitedWorkers = [];
-        const preInitPromiseByWorker = new Map();
-        let rawBytesOverride = null;
-        if (preInitSession && !preInitSession.consumed) {
-            preInitSession.consumed = true;
-            rawBytesOverride = preInitSession.bytes || null;
-            for (const w of preInitSession.workers) {
-                preInitedWorkers.push(w);
-                if (preInitSession.initPromises.has(w)) {
-                    preInitPromiseByWorker.set(w, preInitSession.initPromises.get(w));
-                }
-            }
-            preInitSession.workers.length = 0;
-        }
-
-        const masterBytes = rawBytesOverride
-            || new Uint8Array(
-                (preloadedBufferPromise ? await preloadedBufferPromise : null)
-                || (await file.arrayBuffer())
-            );
+        const wasmModulePromise = wantsPdfium ? getSharedPdfiumWasmModule() : Promise.resolve(null);
+        const masterBytes = new Uint8Array(
+            (preloadedBufferPromise ? await preloadedBufferPromise : null)
+            || (await file.arrayBuffer())
+        );
         const baseName = file.name.replace(/\.[^/.]+$/, "");
         const scale = 2.0;
 
@@ -542,8 +667,12 @@ export async function processPdfFile(file, {
         let completedCount = 0;
 
         const targetPoolSize = getPdfWorkerPoolSize();
-        const workerPoolSupported = canUsePdfWorkerPool();
         const maybeEncrypted = hasPdfEncryptMarker(masterBytes);
+        const sharedPdfiumWasm = await wasmModulePromise;
+        const activeEngine = (!forcePdfJsFallback && workerPoolSupported && sharedPdfiumWasm) ? 'pdfium' : 'pdfjs';
+        if (activeEngine === 'pdfjs') {
+            await ensurePdfJsLoaded().catch(() => null);
+        }
 
         const promptWithWaitTracking = async (isRetry) => {
             const t0 = performance.now();
@@ -566,11 +695,8 @@ export async function processPdfFile(file, {
             lastProgressPaintMs = performance.now();
             DOM.stickyProgressText.textContent = `${progressPrefix}Imported ${completedCount} of ${totalPages} pages...`;
         };
-        const markPageDone = (pageIdx, record) => {
-            pageRecords[pageIdx] = record;
-            completedCount++;
+        const scheduleProgressPaint = (isFinal) => {
             if (!DOM.stickyProgressText) return;
-            const isFinal = completedCount >= totalPages;
             const now = performance.now();
             if (isFinal || now - lastProgressPaintMs >= 60 || typeof requestAnimationFrame !== 'function') {
                 cancelProgressRaf();
@@ -582,23 +708,29 @@ export async function processPdfFile(file, {
                 });
             }
         };
+        const markPageDone = (pageIdx, record) => {
+            pageRecords[pageIdx] = record;
+            completedCount++;
+            scheduleProgressPaint(completedCount >= totalPages);
+        };
 
         let poolSucceeded = false;
-        if (workerPoolSupported) {
-            const activeWorkers = [...preInitedWorkers];
-            const handedOffWorkers = new Set();
+        if (workerPoolSupported && (activeEngine === 'pdfium' || typeof pdfjsLib !== 'undefined')) {
+            const activeWorkers = [];
             let healthyPool = true;
             try {
-                // Acquire full pool upfront for unencrypted PDFs so all workers init & compile in parallel
-                const desiredUpfront = maybeEncrypted ? Math.max(1, activeWorkers.length) : targetPoolSize;
-                if (activeWorkers.length < desiredUpfront) {
-                    activeWorkers.push(...acquirePdfRenderWorkers(desiredUpfront - activeWorkers.length));
-                }
+                // PDFium opens in <10ms, so probe numPages on 1 worker first before copying to extras;
+                // PDF.js overlaps slow document parsing upfront for unencrypted files.
+                const desiredUpfront = (activeEngine === 'pdfium' || maybeEncrypted) ? 1 : targetPoolSize;
+                activeWorkers.push(...acquirePdfRenderWorkers(desiredUpfront, activeEngine));
                 const primaryWorker = activeWorkers[0];
                 const initialExtras = activeWorkers.slice(1);
 
                 const onPrimaryNeedPassword = async (reason) => {
-                    const isRetry = reason === pdfjsLib.PasswordResponses.INCORRECT_PASSWORD;
+                    const incorrectCode = (typeof pdfjsLib !== 'undefined' && pdfjsLib.PasswordResponses)
+                        ? pdfjsLib.PasswordResponses.INCORRECT_PASSWORD
+                        : 2;
+                    const isRetry = reason === incorrectCode;
                     const entered = await promptWithWaitTracking(isRetry);
                     if (entered === null) {
                         cancelledByUser = true;
@@ -611,35 +743,27 @@ export async function processPdfFile(file, {
                     return entered;
                 };
 
-                const runInteractivePrimaryInit = () => {
-                    const primaryBuf = masterBytes.slice().buffer;
-                    return callPdfRenderWorker(
+                const primaryBuf = masterBytes.slice().buffer;
+                const primaryInitPromise = callPdfRenderWorker(
+                    primaryWorker,
+                    attachPdfiumWasmIfNeeded(
                         primaryWorker,
                         { type: 'init', buffer: primaryBuf, interactivePassword: true },
-                        [primaryBuf],
-                        onPrimaryNeedPassword
-                    );
-                };
+                        sharedPdfiumWasm
+                    ),
+                    [primaryBuf],
+                    onPrimaryNeedPassword
+                );
 
-                const primaryInitPromise = preInitPromiseByWorker.has(primaryWorker)
-                    ? preInitPromiseByWorker.get(primaryWorker).then((wrap) => {
-                        if (wrap.ok) return wrap.res;
-                        if (wrap.err?.name === 'PasswordException') {
-                            return runInteractivePrimaryInit();
-                        }
-                        throw wrap.err;
-                    })
-                    : runInteractivePrimaryInit();
-
-                // Start unencrypted extra worker inits concurrently (reusing preInitSession if handed off)
                 const parallelExtraInits = initialExtras.map((worker) => {
-                    if (preInitPromiseByWorker.has(worker)) {
-                        return preInitPromiseByWorker.get(worker);
-                    }
                     const copyBuf = masterBytes.slice().buffer;
                     return callPdfRenderWorker(
                         worker,
-                        { type: 'init', buffer: copyBuf, interactivePassword: false },
+                        attachPdfiumWasmIfNeeded(
+                            worker,
+                            { type: 'init', buffer: copyBuf, interactivePassword: false },
+                            sharedPdfiumWasm
+                        ),
                         [copyBuf]
                     )
                         .then((res) => ({ worker, ok: true, res }))
@@ -658,10 +782,13 @@ export async function processPdfFile(file, {
                 pageRecords = new Array(totalPages);
 
                 let extraWorkers = initialExtras;
-                if (maybeEncrypted) {
-                    const neededExtras = totalPages >= 4 ? Math.min(totalPages - 1, targetPoolSize - 1) : 0;
+                if (desiredUpfront === 1 && targetPoolSize > 1) {
+                    const minPagesForMulti = maybeEncrypted ? 4 : 2;
+                    const neededExtras = totalPages >= minPagesForMulti
+                        ? Math.min(totalPages - 1, targetPoolSize - 1)
+                        : 0;
                     if (neededExtras > extraWorkers.length) {
-                        const more = acquirePdfRenderWorkers(neededExtras - extraWorkers.length);
+                        const more = acquirePdfRenderWorkers(neededExtras - extraWorkers.length, activeEngine);
                         activeWorkers.push(...more);
                         extraWorkers = [...extraWorkers, ...more];
                     }
@@ -670,70 +797,40 @@ export async function processPdfFile(file, {
                 let nextPageNum = 1;
                 const inFlightPersistTasks = [];
 
-                const claimTailWorkerForNextPdf = async (worker) => {
-                    if (!nextPreInitSession || nextPreInitSession.consumed) return false;
-                    try {
-                        await callPdfRenderWorker(worker, { type: 'releaseDoc', shrinkCanvases: false });
-                        const ready = await nextPreInitSession.ensurePrepared();
-                        if (!ready || nextPreInitSession.consumed || nextPreInitSession.workers.length >= targetPoolSize) {
-                            return false;
-                        }
-                        handedOffWorkers.add(worker);
-                        nextPreInitSession.workers.push(worker);
-                        const nextBuf = nextPreInitSession.bytes.slice().buffer;
-                        const initPr = callPdfRenderWorker(
-                            worker,
-                            { type: 'init', buffer: nextBuf, interactivePassword: false },
-                            [nextBuf]
-                        )
-                            .then((res) => ({ worker, ok: true, res }))
-                            .catch((err) => ({ worker, ok: false, err }));
-                        nextPreInitSession.initPromises.set(worker, initPr);
-                        return true;
-                    } catch (_) {
-                        return false;
-                    }
-                };
-
                 const runWorkerLoop = async (worker) => {
                     while (nextPageNum <= totalPages) {
                         const pageNum = nextPageNum++;
                         const res = await callPdfRenderWorker(worker, { type: 'renderPage', pageNum, scale });
-                        if (res.pageBlob) {
-                            const { pageRecord, persistPromise, thumbReadyPromise } = persistPdfPageRecord({
-                                pageNum: res.pageNum,
-                                totalPages,
-                                baseName,
-                                pageBlob: res.pageBlob,
-                                thumbBlob: res.thumbBlob,
-                                origW: res.origW,
-                                origH: res.origH
-                            });
-                            if (thumbReadyPromise) {
-                                pageRecord.thumbUrl = await thumbReadyPromise;
-                            }
-                            markPageDone(res.pageNum - 1, pageRecord);
-                            inFlightPersistTasks.push(persistPromise);
-                        } else {
-                            markPageDone(res.pageNum - 1, null);
-                        }
-                    }
-                    // Hand off idle worker during tail pages to overlap next PDF init
-                    if (nextPreInitSession) {
-                        await claimTailWorkerForNextPdf(worker);
+                        await recordRenderedPdfPage({
+                            pageNum,
+                            totalPages,
+                            baseName,
+                            res,
+                            pageRecords,
+                            persistTasks: inFlightPersistTasks
+                        });
+                        completedCount++;
+                        scheduleProgressPaint(completedCount >= totalPages);
                     }
                 };
 
                 await Promise.all([
                     runWorkerLoop(primaryWorker),
                     ...extraWorkers.map(async (worker, idx) => {
-                        if (!maybeEncrypted) {
+                        if (idx < parallelExtraInits.length) {
                             const parallelResult = await parallelExtraInits[idx];
                             if (!parallelResult.ok) {
-                                // Only retry on PasswordException if an uncommon encrypted PDF lacked a trailer /Encrypt marker
                                 if (parallelResult.err?.name === 'PasswordException' && verifiedPassword !== undefined && totalPages >= 4) {
                                     const copyBuf = masterBytes.slice().buffer;
-                                    await callPdfRenderWorker(worker, { type: 'init', buffer: copyBuf, password: verifiedPassword }, [copyBuf]);
+                                    await callPdfRenderWorker(
+                                        worker,
+                                        attachPdfiumWasmIfNeeded(
+                                            worker,
+                                            { type: 'init', buffer: copyBuf, password: verifiedPassword },
+                                            sharedPdfiumWasm
+                                        ),
+                                        [copyBuf]
+                                    );
                                 } else if (parallelResult.err?.name !== 'PasswordException') {
                                     throw parallelResult.err;
                                 } else {
@@ -742,42 +839,42 @@ export async function processPdfFile(file, {
                             }
                         } else {
                             const copyBuf = masterBytes.slice().buffer;
-                            await callPdfRenderWorker(worker, { type: 'init', buffer: copyBuf, password: verifiedPassword }, [copyBuf]);
+                            await callPdfRenderWorker(
+                                worker,
+                                attachPdfiumWasmIfNeeded(
+                                    worker,
+                                    { type: 'init', buffer: copyBuf, password: verifiedPassword },
+                                    sharedPdfiumWasm
+                                ),
+                                [copyBuf]
+                            );
                         }
                         if (nextPageNum <= totalPages) {
                             await runWorkerLoop(worker);
-                        } else if (nextPreInitSession) {
-                            await claimTailWorkerForNextPdf(worker);
                         }
                     })
                 ]);
 
                 cancelProgressRaf();
                 await Promise.all(inFlightPersistTasks);
-                const remainingWorkers = activeWorkers.filter(w => !handedOffWorkers.has(w));
-                if (remainingWorkers.length > 0) {
-                    await Promise.allSettled(remainingWorkers.map(w => callPdfRenderWorker(w, { type: 'releaseDoc', shrinkCanvases: !keepCanvasBuffers })));
-                }
+                await Promise.allSettled(activeWorkers.map(w => callPdfRenderWorker(w, { type: 'releaseDoc', shrinkCanvases: !keepCanvasBuffers })));
                 poolSucceeded = true;
             } catch (poolErr) {
                 healthyPool = false;
                 cancelProgressRaf();
-                console.warn('Multi-worker PDF pool fallback to main thread:', poolErr);
-                const remainingOnErr = activeWorkers.filter(w => !handedOffWorkers.has(w));
-                activePdfWorkerCount = Math.max(0, activePdfWorkerCount - remainingOnErr.length);
-                remainingOnErr.forEach(w => { try { w.terminate(); } catch (_) { } });
+                console.warn(`Multi-worker PDF (${activeEngine}) pool fallback:`, poolErr);
+                activePdfWorkerCount = Math.max(0, activePdfWorkerCount - activeWorkers.length);
+                activeWorkers.forEach(w => { try { w.terminate(); } catch (_) { } });
             } finally {
                 cancelProgressRaf();
-                if (healthyPool) {
-                    const remainingToRelease = activeWorkers.filter(w => !handedOffWorkers.has(w));
-                    if (remainingToRelease.length > 0) {
-                        releasePdfRenderWorkers(remainingToRelease, targetPoolSize);
-                    }
+                if (healthyPool && activeWorkers.length > 0) {
+                    releasePdfRenderWorkers(activeWorkers, targetPoolSize);
                 }
             }
         }
 
         if (!poolSucceeded) {
+            await ensurePdfJsLoaded();
             const loadingTask = pdfjsLib.getDocument(
                 verifiedPassword !== undefined
                     ? { data: masterBytes.slice(), password: verifiedPassword }
@@ -1121,52 +1218,389 @@ export async function processFiles(files) {
             }, imgConcurrency);
         };
 
-        const createPreInitSession = (nextFile, bufPromise) => {
-            if (!nextFile || !canUsePdfWorkerPool()) return null;
-            let prepPromise = null;
-            const session = {
-                consumed: false,
-                bytes: null,
-                canPreInit: null,
-                workers: [],
-                initPromises: new Map(),
-                ensurePrepared: () => {
-                    if (!prepPromise) {
-                        prepPromise = Promise.resolve(bufPromise || nextFile.arrayBuffer())
-                            .then((ab) => {
-                                if (!ab) {
-                                    session.canPreInit = false;
-                                    return false;
-                                }
-                                session.bytes = new Uint8Array(ab);
-                                session.canPreInit = !hasPdfEncryptMarker(session.bytes);
-                                return session.canPreInit;
-                            })
-                            .catch(() => {
-                                session.canPreInit = false;
-                                return false;
-                            });
+        const processPdfBatchPdfium = async (sharedPdfiumWasm) => {
+            const poolSize = getPdfWorkerPoolSize();
+            const scale = 2.0;
+            const jobs = pdfItems.map(({ file, origIndex }, idx) => {
+                let resolveOpen;
+                const openDonePromise = new Promise((r) => { resolveOpen = r; });
+                return {
+                    idx,
+                    file,
+                    origIndex,
+                    baseName: file.name.replace(/\.[^/.]+$/, ''),
+                    progressPrefix: `PDF ${idx + 1}/${pdfItems.length} · `,
+                    status: 'pending',
+                    bytes: null,
+                    bufPromise: null,
+                    password: undefined,
+                    cancelled: false,
+                    failed: false,
+                    allowHelpers: false,
+                    totalPages: 0,
+                    nextPageNum: 1,
+                    completedCount: 0,
+                    activeWorkerCount: 0,
+                    pageRecords: null,
+                    inFlightPersist: [],
+                    openDonePromise,
+                    resolveOpen: () => {
+                        if (resolveOpen) {
+                            const fn = resolveOpen;
+                            resolveOpen = null;
+                            fn();
+                        }
                     }
-                    return prepPromise;
+                };
+            });
+
+            const ensureJobBytes = (job) => {
+                if (job.bytes) return Promise.resolve(job.bytes);
+                if (!job.bufPromise) {
+                    job.bufPromise = job.file.arrayBuffer()
+                        .then((ab) => {
+                            job.bytes = new Uint8Array(ab);
+                            return job.bytes;
+                        })
+                        .finally(() => { job.bufPromise = null; });
+                }
+                return job.bufPromise;
+            };
+
+            const prefetchJobBuffer = (startIdx) => {
+                for (let k = startIdx; k < Math.min(jobs.length, startIdx + 2); k++) {
+                    if (jobs[k].status === 'pending' && !jobs[k].bytes && !jobs[k].bufPromise) {
+                        ensureJobBytes(jobs[k]).catch(() => { });
+                    }
                 }
             };
-            return session;
+
+            let passwordMutex = Promise.resolve();
+            const withPasswordPromptLock = (fn) => {
+                const next = passwordMutex.then(fn, fn);
+                passwordMutex = next.catch(() => { });
+                return next;
+            };
+
+            let nextPendingIdx = 0;
+            let foregroundIdx = 0;
+            let donePdfs = 0;
+            let totalDonePages = 0;
+            let twoPdfSeqMode = null;
+
+            let batchRafId = 0;
+            let lastBatchPaintMs = 0;
+            const cancelBatchRaf = () => {
+                if (batchRafId && typeof cancelAnimationFrame === 'function') {
+                    cancelAnimationFrame(batchRafId);
+                    batchRafId = 0;
+                }
+            };
+            const paintBatchProgress = () => {
+                if (!DOM.stickyProgressText) return;
+                lastBatchPaintMs = performance.now();
+                while (foregroundIdx < jobs.length && jobs[foregroundIdx].status === 'done') {
+                    foregroundIdx++;
+                }
+                if (jobs.length === 2 && twoPdfSeqMode) {
+                    const fg = jobs[Math.min(foregroundIdx, jobs.length - 1)];
+                    if (fg.totalPages > 0) {
+                        DOM.stickyProgressText.textContent = `${fg.progressPrefix}Imported ${fg.completedCount} of ${fg.totalPages} pages...`;
+                    } else {
+                        DOM.stickyProgressText.textContent = `${fg.progressPrefix}Loading ${fg.file.name}...`;
+                    }
+                } else {
+                    DOM.stickyProgressText.textContent = `Imported ${donePdfs} of ${jobs.length} PDFs (${totalDonePages} pages)...`;
+                }
+            };
+            const scheduleBatchProgress = (force = false) => {
+                if (!DOM.stickyProgressText) return;
+                const now = performance.now();
+                if (force || now - lastBatchPaintMs >= 60 || typeof requestAnimationFrame !== 'function') {
+                    cancelBatchRaf();
+                    paintBatchProgress();
+                } else if (!batchRafId) {
+                    batchRafId = requestAnimationFrame(() => {
+                        batchRafId = 0;
+                        paintBatchProgress();
+                    });
+                }
+            };
+
+            prefetchJobBuffer(0);
+            const workers = acquirePdfRenderWorkers(Math.min(poolSize, Math.max(2, jobs.length === 2 ? poolSize : Math.min(poolSize, jobs.length))), 'pdfium');
+            // For 2-PDF batches, acquire full pool if jobs[0] turns out large (lazy in helper join or upfront poolSize)
+            if (jobs.length === 2 && workers.length < poolSize) {
+                workers.push(...acquirePdfRenderWorkers(poolSize - workers.length, 'pdfium'));
+            }
+            const healthyWorkers = [];
+            const deadWorkers = [];
+
+            const finalizeJobIfIdle = async (job) => {
+                if (job.activeWorkerCount > 0) return;
+                try {
+                    await Promise.all(job.inFlightPersist);
+                } finally {
+                    job.bytes = null;
+                    job.status = 'done';
+                    donePdfs++;
+                    resultsArray[job.origIndex] = (job.cancelled || job.failed || !job.pageRecords)
+                        ? []
+                        : job.pageRecords.filter(Boolean);
+                    scheduleBatchProgress(true);
+                }
+            };
+
+            const renderJobPagesOnWorker = async (worker, job, isOpener) => {
+                let docOpenedOnWorker = true;
+                try {
+                    while (!job.cancelled && !job.failed && job.nextPageNum <= job.totalPages) {
+                        const pageNum = job.nextPageNum++;
+                        const res = await callPdfRenderWorker(worker, { type: 'renderPage', pageNum, scale });
+                        await recordRenderedPdfPage({
+                            pageNum,
+                            totalPages: job.totalPages,
+                            baseName: job.baseName,
+                            res,
+                            pageRecords: job.pageRecords,
+                            persistTasks: job.inFlightPersist
+                        });
+                        job.completedCount++;
+                        totalDonePages++;
+                        scheduleBatchProgress(job.completedCount >= job.totalPages);
+                    }
+                } catch (renderErr) {
+                    job.failed = true;
+                    console.warn('PDFium batch render fallback triggered for', job.file.name, renderErr);
+                    throw renderErr;
+                } finally {
+                    if (docOpenedOnWorker) {
+                        await callPdfRenderWorker(worker, { type: 'releaseDoc', shrinkCanvases: false }).catch(() => { });
+                    }
+                    job.activeWorkerCount = Math.max(0, job.activeWorkerCount - 1);
+                    if (isOpener) job.resolveOpen();
+                    await finalizeJobIfIdle(job);
+                }
+            };
+
+            const runWorkerOnJobQueue = async (worker, workerIdx) => {
+                try {
+                    while (true) {
+                        let job = null;
+                        let isOpener = false;
+
+                        // In a 2-PDF batch, let worker 0 open jobs[0] (<10ms) first so 2x30p spreads cleanly on jobs[0]
+                        if (jobs.length === 2 && workerIdx > 0 && twoPdfSeqMode === null) {
+                            await jobs[0].openDonePromise;
+                        }
+
+                        // Priority 1: Join a multi-page rendering job with >= 3 unclaimed pages if in sequential mode or no pending jobs remain
+                        const noPendingJobs = nextPendingIdx >= jobs.length;
+                        if ((jobs.length === 2 && twoPdfSeqMode === true) || noPendingJobs) {
+                            for (const candidate of jobs) {
+                                if (
+                                    candidate.status === 'rendering' &&
+                                    candidate.allowHelpers &&
+                                    !candidate.cancelled &&
+                                    !candidate.failed &&
+                                    (candidate.totalPages - candidate.nextPageNum + 1) >= 3
+                                ) {
+                                    job = candidate;
+                                    break;
+                                }
+                            }
+                        }
+
+                        // Priority 2: Claim the next pending PDF (either concurrent small-PDF execution or tail overlap onto next PDF)
+                        if (!job && nextPendingIdx < jobs.length) {
+                            job = jobs[nextPendingIdx++];
+                            job.status = 'opening';
+                            isOpener = true;
+                            prefetchJobBuffer(nextPendingIdx);
+                        }
+
+                        // Priority 3: If no pending jobs remain, re-check if any rendering job needs help (or await opening jobs)
+                        if (!job) {
+                            for (const candidate of jobs) {
+                                if (
+                                    candidate.status === 'rendering' &&
+                                    candidate.allowHelpers &&
+                                    !candidate.cancelled &&
+                                    !candidate.failed &&
+                                    (candidate.totalPages - candidate.nextPageNum + 1) >= 3
+                                ) {
+                                    job = candidate;
+                                    break;
+                                }
+                            }
+                            if (!job) {
+                                const opening = jobs.filter(j => j.status === 'opening');
+                                if (opening.length > 0) {
+                                    await Promise.race(opening.map(j => j.openDonePromise));
+                                    continue;
+                                }
+                                break;
+                            }
+                        }
+
+                        if (isOpener) {
+                            job.activeWorkerCount = 1;
+                            try {
+                                const bytes = await ensureJobBytes(job);
+                                const maybeEnc = hasPdfEncryptMarker(bytes);
+                                const initBuf = bytes.slice().buffer;
+                                let initRes;
+
+                                const openInteractive = () => withPasswordPromptLock(async () => {
+                                    const interactiveBuf = bytes.slice().buffer;
+                                    return callPdfRenderWorker(
+                                        worker,
+                                        attachPdfiumWasmIfNeeded(
+                                            worker,
+                                            { type: 'init', buffer: interactiveBuf, interactivePassword: true },
+                                            sharedPdfiumWasm
+                                        ),
+                                        [interactiveBuf],
+                                        async (reason) => {
+                                            const isRetry = reason === 2;
+                                            const t0 = performance.now();
+                                            const entered = await promptPdfPassword(job.file.name, { isRetry });
+                                            pausedPasswordWaitMs += (performance.now() - t0);
+                                            if (entered === null) {
+                                                job.cancelled = true;
+                                                return null;
+                                            }
+                                            job.password = entered;
+                                            return entered;
+                                        }
+                                    );
+                                });
+
+                                if (maybeEnc) {
+                                    initRes = await openInteractive();
+                                } else {
+                                    try {
+                                        initRes = await callPdfRenderWorker(
+                                            worker,
+                                            attachPdfiumWasmIfNeeded(
+                                                worker,
+                                                { type: 'init', buffer: initBuf, interactivePassword: false },
+                                                sharedPdfiumWasm
+                                            ),
+                                            [initBuf]
+                                        );
+                                    } catch (e) {
+                                        if (e?.name === 'PasswordException') {
+                                            initRes = await openInteractive();
+                                        } else {
+                                            throw e;
+                                        }
+                                    }
+                                }
+
+                                if (job.cancelled || initRes.cancelled) {
+                                    job.cancelled = true;
+                                    job.activeWorkerCount--;
+                                    if (jobs.length === 2 && job.idx === 0 && twoPdfSeqMode === null) twoPdfSeqMode = false;
+                                    job.resolveOpen();
+                                    await finalizeJobIfIdle(job);
+                                    continue;
+                                }
+
+                                job.totalPages = initRes.numPages;
+                                job.pageRecords = new Array(job.totalPages);
+                                // Small <= 3p PDFs in multi-PDF batches stay on 1 worker so other workers process sibling PDFs
+                                job.allowHelpers = job.totalPages >= 4 || (jobs.length === 2 && job.totalPages >= 2);
+                                if (jobs.length === 2 && job.idx === 0 && twoPdfSeqMode === null) {
+                                    twoPdfSeqMode = job.totalPages >= 4;
+                                }
+                                job.status = 'rendering';
+                                job.resolveOpen();
+                                scheduleBatchProgress(true);
+                            } catch (openErr) {
+                                job.failed = true;
+                                job.activeWorkerCount--;
+                                if (jobs.length === 2 && job.idx === 0 && twoPdfSeqMode === null) twoPdfSeqMode = false;
+                                job.resolveOpen();
+                                await finalizeJobIfIdle(job);
+                                throw openErr;
+                            }
+                            await renderJobPagesOnWorker(worker, job, true);
+                        } else {
+                            // Synchronously claim helper slot & slice buffer before awaiting worker init
+                            if (job.cancelled || job.failed || !job.bytes || (job.totalPages - job.nextPageNum + 1) < 3) {
+                                continue;
+                            }
+                            job.activeWorkerCount++;
+                            const helperBuf = job.bytes.slice().buffer;
+                            try {
+                                await callPdfRenderWorker(
+                                    worker,
+                                    attachPdfiumWasmIfNeeded(
+                                        worker,
+                                        { type: 'init', buffer: helperBuf, password: job.password },
+                                        sharedPdfiumWasm
+                                    ),
+                                    [helperBuf]
+                                );
+                            } catch (helperErr) {
+                                job.activeWorkerCount = Math.max(0, job.activeWorkerCount - 1);
+                                await finalizeJobIfIdle(job);
+                                throw helperErr;
+                            }
+                            await renderJobPagesOnWorker(worker, job, false);
+                        }
+                    }
+                    healthyWorkers.push(worker);
+                } catch (_) {
+                    deadWorkers.push(worker);
+                    try { worker.terminate(); } catch (__) { }
+                }
+            };
+
+            try {
+                await Promise.all(workers.map((w, idx) => runWorkerOnJobQueue(w, idx)));
+            } finally {
+                cancelBatchRaf();
+                activePdfWorkerCount = Math.max(0, activePdfWorkerCount - deadWorkers.length);
+                if (healthyWorkers.length > 0) {
+                    await Promise.allSettled(healthyWorkers.map(w => callPdfRenderWorker(w, { type: 'releaseDoc', shrinkCanvases: true })));
+                    releasePdfRenderWorkers(healthyWorkers, poolSize);
+                }
+            }
+
+            // Fallback any individually failed PDF cleanly through PDF.js
+            for (const job of jobs) {
+                if (job.failed && !job.cancelled) {
+                    try {
+                        resultsArray[job.origIndex] = await processPdfFile(job.file, {
+                            forcePdfJsFallback: true,
+                            progressPrefix: job.progressPrefix,
+                            onPasswordWaitMs: (waitMs) => { pausedPasswordWaitMs += waitMs; }
+                        });
+                    } catch (fbErr) {
+                        console.error('Skipping failed PDF file after fallback:', job.file.name, fbErr);
+                        resultsArray[job.origIndex] = [];
+                    }
+                }
+            }
         };
 
         const runPdfItems = async () => {
             if (pdfItems.length === 0) return;
+            if (pdfItems.length > 1 && canUsePdfWorkerPool() && supportsPdfiumWasm()) {
+                const sharedPdfiumWasm = await getSharedPdfiumWasmModule();
+                if (sharedPdfiumWasm) {
+                    await processPdfBatchPdfium(sharedPdfiumWasm);
+                    return;
+                }
+            }
             let preloadedBufferPromise = null;
-            let activePreInitSession = null;
             for (let i = 0; i < pdfItems.length; i++) {
                 const { file, origIndex } = pdfItems[i];
                 const curBufferPromise = preloadedBufferPromise;
-                const curPreInitSession = activePreInitSession;
-                // Overlap disk read and idle-worker init for the next PDF while the current PDF finishes tail pages
                 preloadedBufferPromise = (i + 1 < pdfItems.length)
                     ? pdfItems[i + 1].file.arrayBuffer().catch(() => null)
-                    : null;
-                activePreInitSession = (i + 1 < pdfItems.length)
-                    ? createPreInitSession(pdfItems[i + 1].file, preloadedBufferPromise)
                     : null;
 
                 const progressPrefix = pdfItems.length > 1 ? `PDF ${i + 1}/${pdfItems.length} · ` : '';
@@ -1177,19 +1611,14 @@ export async function processFiles(files) {
                     resultsArray[origIndex] = await processPdfFile(file, {
                         progressPrefix,
                         preloadedBufferPromise: curBufferPromise,
-                        preInitSession: curPreInitSession,
-                        nextPreInitSession: activePreInitSession,
                         keepCanvasBuffers: i < pdfItems.length - 1,
                         onPasswordWaitMs: (waitMs) => { pausedPasswordWaitMs += waitMs; }
                     });
                 } catch (pdfErr) {
                     console.error("Skipping failed PDF file during extraction:", file.name, pdfErr);
                     resultsArray[origIndex] = [];
-                } finally {
-                    await releasePdfPreInitSession(curPreInitSession);
                 }
             }
-            await releasePdfPreInitSession(activePreInitSession);
         };
 
         // Run standard images (non-HEIC) concurrently with PDFs; run heavy HEIC WASM before PDFs to avoid core contention

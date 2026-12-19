@@ -4,7 +4,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import vm from 'node:vm';
 
-import { STATE, PAGE_PRESETS, MARGIN_SIZES } from '../js/modules/state.js?v=91';
+import { STATE, PAGE_PRESETS, MARGIN_SIZES } from '../js/modules/state.js?v=92';
 import { BlobVaultStore } from '../js/modules/blobVault.js?v=90';
 import {
     formatFileSize,

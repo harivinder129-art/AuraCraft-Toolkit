@@ -2,7 +2,7 @@
    PicToPDF Edit Modal, Perspective Warp, Filters & Resizer Engine
    ========================================================================== */
 
-import { STATE, DOM } from './state.js?v=91';
+import { STATE, DOM } from './state.js?v=92';
 import {
     getOriginalBlob,
     setEditedBlob,

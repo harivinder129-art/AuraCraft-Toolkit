@@ -33,7 +33,6 @@ const qs = (sel) => (doc ? doc.querySelector(sel) : null);
 
 // DOM Cache Elements
 export const DOM = {
-    body: doc ? doc.body : null,
     dropZone: byId('dropZone'),
     globalDropOverlay: byId('globalDropOverlay'),
     fileInput: byId('fileInput'),
@@ -73,7 +72,6 @@ export const DOM = {
     // Bottom Sticky Action Bar Elements
     bottomStickyBar: byId('bottomStickyBar'),
     stickyBarContainer: qs('.sticky-bar-container'),
-    stickyActionsGroup: qs('.sticky-actions-group'),
     stickyProgressContainer: byId('stickyProgressContainer'),
     stickyProgressText: byId('stickyProgressText'),
     stickyPdfDropdown: byId('stickyPdfDropdown'),
@@ -95,7 +93,6 @@ export const DOM = {
     cropAspectRatio: byId('cropAspectRatio'),
     btnCancelEdit: byId('btnCancelEdit'),
     btnApplyEdit: byId('btnApplyEdit'),
-    cropResizeHandle: byId('cropResizeHandle'),
 
     // Perspective Crop Elements
     togglePerspective: byId('togglePerspective'),
@@ -108,10 +105,7 @@ export const DOM = {
     phBl: byId('ph-bl'),
 
     // Edit Modal Additional Tools
-    btnResizer: byId('btnResizer'),
     tabCrop: byId('tab-crop'),
-    tabFilters: byId('tab-filters'),
-    tabLayout: byId('tab-layout'),
     tabResizer: byId('tab-resizer'),
     btnRotateLeft: byId('btnRotateLeft'),
     btnRotateRight: byId('btnRotateRight'),

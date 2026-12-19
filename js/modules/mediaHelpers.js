@@ -2,7 +2,7 @@
    PicToPDF Shared Media, Blob, Dimension & Formatting Helpers
    ========================================================================== */
 
-import { STATE } from './state.js?v=91';
+import { STATE } from './state.js?v=92';
 import { blobVault } from './blobVault.js?v=90';
 
 export function isMobileDevice() {

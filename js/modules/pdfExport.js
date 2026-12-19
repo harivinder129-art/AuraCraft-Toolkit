@@ -2,7 +2,7 @@
    PicToPDF Sticky Export Bar, PDF Compilation & Image Download Engine
    ========================================================================== */
 
-import { STATE, DOM } from './state.js?v=91';
+import { STATE, DOM } from './state.js?v=92';
 import {
     isMobileDevice,
     getCurrentBlob,

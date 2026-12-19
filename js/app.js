@@ -2,7 +2,7 @@
    PicToPDF Application Script (Modular Architecture Entry Point)
    ========================================================================== */
 
-import { STATE, DOM } from './modules/state.js?v=91';
+import { STATE, DOM } from './modules/state.js?v=92';
 import { blobVault } from './modules/blobVault.js?v=90';
 import { hasFiles, bindArrowKeyNav, initGlobalRangeTouchGuard, prewarmFileBitmap, showToast } from './modules/mediaHelpers.js?v=99';
 import { debouncedRecalculate } from './modules/compression.js?v=99';
@@ -44,11 +44,7 @@ import {
     prewarmPdfRenderWorkers,
     terminatePdfRenderWorkers,
     processFiles
-} from './modules/intake.js?v=117';
-
-if (typeof pdfjsLib !== 'undefined') {
-    pdfjsLib.GlobalWorkerOptions.workerSrc = 'lib/pdf.worker.min.js';
-}
+} from './modules/intake.js?v=119';
 
 function setAdvancedSettingsOpen(isOpen) {
     const open = Boolean(isOpen);
