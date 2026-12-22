@@ -444,6 +444,22 @@ function initEventListeners() {
             STATE.compiledCache = null;
             debouncedRecalculate(null, 250);
         });
+
+        const btnTogglePasswordVis = document.getElementById('btnTogglePasswordVis');
+        if (btnTogglePasswordVis) {
+            btnTogglePasswordVis.addEventListener('click', (e) => {
+                e.stopPropagation();
+                const isHidden = DOM.pdfPassword.type === 'password';
+                DOM.pdfPassword.type = isHidden ? 'text' : 'password';
+                btnTogglePasswordVis.setAttribute('aria-pressed', String(isHidden));
+                btnTogglePasswordVis.setAttribute('aria-label', isHidden ? 'Hide password' : 'Show password');
+                const icon = btnTogglePasswordVis.querySelector('i');
+                if (icon) {
+                    icon.setAttribute('data-lucide', isHidden ? 'eye-off' : 'eye');
+                    if (typeof lucide !== 'undefined') lucide.createIcons({ nodes: [btnTogglePasswordVis] });
+                }
+            });
+        }
     }
 
     if (DOM.watermarkText) {

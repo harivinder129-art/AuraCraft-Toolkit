@@ -64,7 +64,7 @@
                 <input type="file" id="fileInput" multiple accept="image/*,.heic,.heif,.pdf,application/pdf"
                     class="file-hidden">
                 <button type="button" class="btn btn-primary" id="btnBrowse">
-                    <i data-lucide="image"></i> ADD Files
+                    <i data-lucide="image"></i> Add Files
                 </button>
                 <button type="button" class="btn btn-primary" id="btnPaste"
                     title="Paste Image or PDF from Clipboard (Ctrl+V)">
@@ -303,9 +303,13 @@
                         <label class="setting-label" for="enablePassword">Password</label>
                         <input type="checkbox" id="enablePassword" class="custom-checkbox">
                     </div>
-                    <div id="passwordInputContainer">
+                    <div id="passwordInputContainer" class="password-input-wrap">
                         <input type="password" id="pdfPassword" class="custom-input" placeholder="Enter PDF password..."
                             aria-label="PDF encryption password">
+                        <button type="button" class="btn-password-vis" id="btnTogglePasswordVis"
+                            aria-label="Show password" aria-pressed="false" title="Show/hide password">
+                            <i data-lucide="eye"></i>
+                        </button>
                     </div>
                 </div>
             </div>
@@ -723,35 +727,14 @@
 
                     <div class="crop-actions mt-4">
                         <button type="button" class="btn btn-secondary" id="toggleFullScreenEdit"
-                            title="Full Screen Crop"><i data-lucide="maximize" class="fullscreen-toggle-icon"></i>
-                            Full View</button>
+                            title="Full Screen Crop" aria-pressed="false"><i data-lucide="maximize"
+                                class="fullscreen-toggle-icon"></i>
+                            <span class="fullscreen-toggle-label">Full View</span></button>
                         <button type="button" class="btn btn-secondary" id="btnCancelEdit">Cancel</button>
                         <button type="button" class="btn btn-primary" id="btnApplyEdit">Apply
                             Edits</button>
                     </div>
                 </div>
-            </div>
-        </div>
-    </div>
-
-    <!-- Unlock Password-Protected PDF Modal -->
-    <div class="unlock-modal-overlay" id="pdfUnlockModal" role="dialog" aria-modal="true" aria-hidden="true"
-        aria-labelledby="pdfUnlockTitle">
-        <div class="glass-card unlock-modal-card">
-            <div class="unlock-modal-header">
-                <span class="unlock-modal-icon" aria-hidden="true"><i data-lucide="lock"></i></span>
-                <div class="unlock-modal-title-wrap">
-                    <h3 id="pdfUnlockTitle">Unlock PDF</h3>
-                    <p class="unlock-modal-filename" id="pdfUnlockFilename"></p>
-                </div>
-            </div>
-            <p class="unlock-modal-desc">This PDF is password-protected. Enter the password to import its pages.</p>
-            <input type="password" id="pdfUnlockInput" class="custom-input" placeholder="Enter PDF password..."
-                autocomplete="off" aria-label="PDF password">
-            <p class="unlock-modal-error" id="pdfUnlockError" role="alert" aria-live="polite"></p>
-            <div class="unlock-modal-actions">
-                <button type="button" class="btn btn-secondary" id="btnCancelUnlock">Cancel</button>
-                <button type="button" class="btn btn-primary" id="btnConfirmUnlock">Unlock</button>
             </div>
         </div>
     </div>

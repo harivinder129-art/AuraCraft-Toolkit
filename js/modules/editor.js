@@ -822,6 +822,10 @@ function updateEditPreview(resetCropBox = false, { immediate = false } = {}) {
 }
 
 function updatePerspectiveUI(changedIdx = -1) {
+    if (DOM.cropAspectRatio) {
+        DOM.cropAspectRatio.disabled = Boolean(editState.perspectiveMode);
+        DOM.cropAspectRatio.title = editState.perspectiveMode ? 'Aspect ratio is freeform in Perspective Crop mode' : '';
+    }
     if (editState.perspectiveMode) {
         if (_lastPerspectiveUiMode !== true) {
             DOM.cropBox.style.display = 'none';
@@ -1140,6 +1144,9 @@ export function initEditEvents({ updateUIState } = {}) {
 
         if (DOM.toggleFullScreenEdit) {
             DOM.toggleFullScreenEdit.setAttribute('aria-pressed', String(isEntering));
+            DOM.toggleFullScreenEdit.title = isEntering ? 'Exit Full View' : 'Full Screen Crop';
+            const label = DOM.toggleFullScreenEdit.querySelector('.fullscreen-toggle-label');
+            if (label) label.textContent = isEntering ? 'Exit Full View' : 'Full View';
             const icon = DOM.toggleFullScreenEdit.querySelector('i');
             if (icon) {
                 icon.setAttribute('data-lucide', isEntering ? 'minimize' : 'maximize');
@@ -1653,6 +1660,9 @@ export function closeEditInterface() {
     }
     if (DOM.toggleFullScreenEdit) {
         DOM.toggleFullScreenEdit.setAttribute('aria-pressed', 'false');
+        DOM.toggleFullScreenEdit.title = 'Full Screen Crop';
+        const label = DOM.toggleFullScreenEdit.querySelector('.fullscreen-toggle-label');
+        if (label) label.textContent = 'Full View';
         const icon = DOM.toggleFullScreenEdit.querySelector('i');
         if (icon) {
             icon.setAttribute('data-lucide', 'maximize');
